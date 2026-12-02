@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điểm danh & Học phí</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script>
+if (window.tailwind) tailwind.config = {
+  theme: { extend: {
+    colors: { bg:'var(--bg)', card:'var(--card)', soft:'var(--soft)', ink:'var(--ink)', muted:'var(--muted)', line:'var(--line)',
+      brand:'var(--brand)', brandsoft:'var(--brandsoft)', onbrand:'var(--onbrand)', bad:'var(--bad)', badsoft:'var(--badsoft)',
+      ok:'var(--ok)', oksoft:'var(--oksoft)', amber:'var(--amber)', ambersoft:'var(--ambersoft)' },
+    fontFamily: { sans: ['"Be Vietnam Pro"', 'system-ui', 'Segoe UI', 'sans-serif'] }
+  } }
+};
+</script>
+<style>
+/* VOICE: calm, fast, practical — a teacher's working tool, no decoration.
+   IDEA: the school class register (sổ điểm danh): blue ink, ruled rows, red pen for what is owed.
+   PICTURE: every class drawn as 8 boxes of one course; boxes 6–8 turn amber = time to collect fees.
+   COLOUR and TYPE: ink blue dominant, white paper, red-pen accent for unpaid, green for paid. Be Vietnam Pro.
+   LAYOUT: blue header band with folder tabs, KPI row, class register strip, then working tables. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f3f5fb,#0d1120);--card:light-dark(#ffffff,#161b2d);--soft:light-dark(#eef1f8,#1f2540);
+  --ink:light-dark(#121830,#e8ebf5);--muted:light-dark(#566079,#9ba4c1);--line:light-dark(#dde2ee,#2a3150);
+  --brand:light-dark(#1c3cc2,#8aa2ff);--brandsoft:light-dark(#e5ebff,#1d2858);--onbrand:light-dark(#ffffff,#0a0f2a);
+  --bad:light-dark(#cf2e2e,#ff8585);--badsoft:light-dark(#fdeaea,#3b1b22);
+  --ok:light-dark(#137a3a,#64d98f);--oksoft:light-dark(#e1f5e8,#15321f);
+  --amber:light-dark(#b25306,#f5bb63);--ambersoft:light-dark(#fff2da,#3a2a12)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Be Vietnam Pro",system-ui,sans-serif;overflow-x:clip}
+.scroll{overflow-x:auto}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.nowrap{white-space:nowrap}
+table{border-collapse:collapse}
+input[type=date]{min-height:44px}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+@keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.pop{animation:pop .22s ease-out}
+@media (prefers-reduced-motion:reduce){.pop{animation:none}}
+@media(max-width:640px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0!important;padding:3px 0!important;padding-inline-start:8.5em!important;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;white-space:normal;color:var(--muted);font-size:12px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<div id="root"><p style="padding:48px 24px;font:16px system-ui;color:#566079">Đang tải ứng dụng Điểm danh &amp; Học phí…</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<script>
+{
+if (!window.React || !window.ReactDOM || !window.htm) {
+  document.getElementById('root').innerHTML = '<p style="padding:48px 24px;font:16px system-ui">Không tải được thư viện. Vui lòng tải lại trang.</p>';
+  throw new Error('libs missing');
+}
+const { useState, useEffect, useMemo, useRef } = React;
+const html = htm.bind(React.createElement);
+
+/* ---------- Kết nối Google Sheets ---------- */
+// Có thể dán link Web App vào đây; hoặc dùng nút "Google Sheets" trên giao diện (lưu trong trình duyệt, không cần sửa code).
+const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzWZcBCzy7w8X_AX66hRke7cbzL37f7UQ8Y48zxztN3U3pgpmLobFfHjkMbGexRVov5/exec';
+const CONN_KEY = 'ttdt-gas-conn-v1', PENDING_KEY = 'ttdt-gas-pending-v1';
+const IN_GAS = !!(window.google && window.google.script && window.google.script.run); // đang chạy ngay trong Apps Script
+function loadConn() { try { const c = JSON.parse(localStorage.getItem(CONN_KEY) || 'null'); if (c) return c; } catch (e) {} return { url: GOOGLE_SCRIPT_URL, key: '' }; }
+function saveConn(c) { try { localStorage.setItem(CONN_KEY, JSON.stringify(c)); } catch (e) {} }
+function loadPending() { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]') || []; } catch (e) { return []; } }
+const isOnline = c => IN_GAS || !!(c && c.url);
+function parseRes(o) { if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { throw new Error('Phản hồi không hợp lệ — kiểm tra link Web App và quyền truy cập "Bất kỳ ai".'); } } if (!o || !o.ok) throw new Error((o && o.error) || 'Máy chủ báo lỗi.'); return o; }
+function gasRun(body) {
+  return new Promise((res, rej) => window.google.script.run.withSuccessHandler(r => { try { res(parseRes(r)); } catch (e) { rej(e); } })
+    .withFailureHandler(e => rej(new Error((e && e.message) || String(e)))).api(body));
+}
+// Ghi dữ liệu: POST dạng text/plain để tránh preflight CORS của Apps Script
+function gasCall(conn, payload) {
+  const body = JSON.stringify({ ...payload, key: conn.key || '' });
+  if (IN_GAS) return gasRun(body);
+  return fetch(conn.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, redirect: 'follow' })
+    .then(r => { if (!r.ok) throw new Error('Lỗi HTTP ' + r.status); return r.text(); }).then(parseRes);
+}
+// Tải toàn bộ dữ liệu (doGet ?action=all)
+function fetchAllData(conn) {
+  const p = IN_GAS ? gasRun(JSON.stringify({ action: 'all', key: conn.key || '' }))
+    : fetch(conn.url + (conn.url.includes('?') ? '&' : '?') + 'action=all&key=' + encodeURIComponent(conn.key || ''), { redirect: 'follow' })
+      .then(r => { if (!r.ok) throw new Error('Lỗi HTTP ' + r.status); return r.text(); }).then(parseRes);
+  return p.then(normalize).catch(e => {
+    if (e instanceof TypeError) throw new Error('Không gọi được Google Apps Script. Kiểm tra mạng, link /exec và quyền "Bất kỳ ai". (Khung xem trong Claude chặn kết nối ra ngoài — hãy mở ứng dụng từ link Web App.)');
+    throw e;
+  });
+}
+function parseAtt(a) {
+  if (a && typeof a === 'object') return a;
+  const o = {}; String(a || '').split(/[,;]/).forEach(x => { const [k, v] = x.split('=').map(t => (t || '').trim()); if (k && v) o[k] = v; }); return o;
+}
+function mergeSettings(local, remote) { return remote ? { ...local, ...remote, fees: { ...local.fees, ...(remote.fees || {}) } } : local; }
+function normalize(o) {
+  const str = v => v == null ? '' : String(v).trim();
+  const day = v => { const t = str(v); if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10); const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t); if (m) return m[3] + '-' + pad(m[2]) + '-' + pad(m[1]); const d = new Date(t); return t && !isNaN(d) ? ymd(d) : ''; };
+  return {
+    students: (o.students || []).filter(r => str(r.id)).map(r => ({ id: str(r.id), name: str(r.name), cls: str(r.cls), phone: str(r.phone), start: day(r.start), status: str(r.status) || 'Đang học' })),
+    sessions: (o.sessions || []).filter(r => str(r.id) && day(r.date)).map(r => ({ id: str(r.id), cls: str(r.cls), course: Number(r.course) || 1, date: day(r.date), att: parseAtt(r.att) })),
+    settings: (() => {
+      const st = o.settings || {}; if (!Object.keys(st).length) return null;
+      const out = {}; if (st.center != null) out.center = str(st.center); if (st.bank != null) out.bank = str(st.bank);
+      if (st.fees) { out.fees = {}; Object.keys(st.fees).forEach(c => { out.fees[c] = Number(String(st.fees[c]).replace(/\D/g, '')) || 0; }); }
+      return out;
+    })(),
+    payments: (o.payments || []).filter(r => str(r.id) && day(r.date)).map(r => ({ id: str(r.id), sid: str(r.sid), course: Number(r.course) || 1, date: day(r.date), amount: Number(String(r.amount).replace(/\D/g, '')) || 0, method: str(r.method) || 'Chuyển khoản', note: str(r.note) }))
+  };
+}
+
+/* ---------- Hằng số & tiện ích ---------- */
+const CLASSES = ['6', '7', '8', '9'];
+const PER = 8, WARN = 6;
+const KEY = 'ttdt-diemdanh-hocphi-v1';
+const ATT = [['P', 'Có mặt', 'Có mặt'], ['CP', 'Vắng có phép', 'Có phép'], ['KP', 'Vắng không phép', 'Không phép']];
+const TABS = [
+  { id: 'tong-quan', label: 'Tổng quan', icon: 'LayoutDashboard' },
+  { id: 'diem-danh', label: 'Điểm danh', icon: 'CalendarCheck' },
+  { id: 'hoc-phi', label: 'Học phí', icon: 'Wallet' },
+  { id: 'bao-cao', label: 'Báo cáo tài chính', icon: 'ChartColumn|BarChart3' }
+];
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const today = () => ymd(new Date());
+const fromYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = fromYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
+const fmtD = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '';
+const money = n => (Number(n) || 0).toLocaleString('vi-VN') + ' ₫';
+const digits = s => Number(String(s).replace(/\D/g, '')) || 0;
+const fmtNum = n => n ? Number(n).toLocaleString('vi-VN') : '';
+const monthKey = s => s.slice(0, 7);
+const monthLabel = k => 'Tháng ' + Number(k.slice(5, 7)) + '/' + k.slice(0, 4);
+const lastDay = ym => { const [y, m] = ym.split('-').map(Number); return ym + '-' + pad(new Date(y, m, 0).getDate()); };
+const uid = p => p + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+const byName = (a, b) => a.name.localeCompare(b.name, 'vi');
+
+/* ---------- Dữ liệu mẫu ---------- */
+const FEES = { '6': 600000, '7': 650000, '8': 700000, '9': 800000 };
+const NAMES = {
+  '6': ['Nguyễn Minh Anh', 'Trần Gia Bảo', 'Lê Ngọc Châu', 'Phạm Đức Duy', 'Võ Thảo Linh', 'Huỳnh Nhật Nam', 'Đặng Khánh Vy', 'Bùi Quốc Khang'],
+  '7': ['Ngô Bảo Ngọc', 'Phan Thành Đạt', 'Trương Mỹ Duyên', 'Lý Hoàng Phúc', 'Đỗ Thu Trang', 'Hồ Minh Khôi', 'Dương Tuệ Nhi'],
+  '8': ['Nguyễn Hải Đăng', 'Lê Phương Thảo', 'Trần Quang Huy', 'Mai Anh Thư', 'Vũ Tiến Dũng', 'Châu Ngọc Hân', 'Tạ Gia Hưng'],
+  '9': ['Phạm Minh Quân', 'Nguyễn Hà My', 'Lâm Tuấn Kiệt', 'Đinh Bảo Trân', 'Cao Nhật Minh', 'Hoàng Kim Ngân', 'Trịnh Đức Thịnh', 'Lưu Thanh Tâm']
+};
+/* Lịch học 2 buổi/tuần; tổng số buổi đã dạy quyết định đang ở khóa nào:
+   Lớp 6: 14 buổi (Khóa 2 – 6/8), Lớp 7: 15 (Khóa 2 – 7/8), Lớp 8: 11 (Khóa 2 – 3/8), Lớp 9: 16 (Khóa 2 – xong 8/8) */
+const PLAN = { '6': { days: [1, 4], total: 14 }, '7': { days: [2, 5], total: 15 }, '8': { days: [3, 6], total: 11 }, '9': { days: [2, 6], total: 16 } };
+const defSettings = () => ({ center: 'Ms. Ngoc Ha Extra Class', bank: '', fees: { ...FEES } });
+
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+
+function seed() {
+  const r = rng(20261202), T = today();
+  const students = [], sessions = [], payments = [];
+  let pn = 1;
+  const pid = () => 'GD' + String(pn++).padStart(3, '0');
+  CLASSES.forEach(c => {
+    NAMES[c].forEach((name, i) => {
+      const ph = '09' + String(Math.floor(r() * 1e8)).padStart(8, '0');
+      students.push({ id: 'HS' + c + pad(i + 1), name, cls: c, phone: ph.slice(0, 4) + ' ' + ph.slice(4, 7) + ' ' + ph.slice(7), status: (c === '7' && i === 6) ? 'Nghỉ học' : 'Đang học' });
+    });
+    const { days, total } = PLAN[c];
+    const dates = [];
+    let cur = addDays(T, -1);
+    while (dates.length < total) { if (days.includes(fromYmd(cur).getDay())) dates.push(cur); cur = addDays(cur, -1); }
+    dates.reverse();
+    const roster = students.filter(s => s.cls === c);
+    roster.forEach(s => { s.start = dates[0]; });
+    dates.forEach((dt, k) => {
+      const att = {};
+      roster.forEach(s => { if (s.status !== 'Đang học' && k >= 6) return; const x = r(); att[s.id] = x < 0.85 ? 'P' : x < 0.94 ? 'CP' : 'KP'; });
+      sessions.push({ id: 'S' + c + '-' + (k + 1), cls: c, course: Math.floor(k / PER) + 1, date: dt, att });
+    });
+    const curCourse = Math.floor((total - 1) / PER) + 1;
+    const ofCourse = n => dates.slice((n - 1) * PER, n * PER);
+    roster.forEach((s, i) => {
+      const disc = (c === '6' && i === 3) || (c === '9' && i === 5);
+      const fee = disc ? Math.round(FEES[c] * 0.85 / 10000) * 10000 : FEES[c];
+      const note = disc ? 'Giảm 15% anh chị em' : '';
+      const key = i + Number(c);
+      for (let n = 1; n <= curCourse + 1; n++) {
+        if (s.status !== 'Đang học' && n > 1) break;
+        let base;
+        if (n === 1) base = addDays(dates[0], -5);
+        else { const prev = ofCourse(n - 1); if (prev.length < WARN) break; base = n === curCourse + 1 ? prev[prev.length - 1] : prev[WARN - 1]; }
+        if (n === curCourse && key % 4 === 0) continue;          // còn nợ khóa hiện tại
+        if (n === curCourse + 1 && key % 2 !== 0) continue;      // một nửa chưa đóng khóa kế tiếp
+        let dt = addDays(base, n === curCourse + 1 ? Math.floor(r() * 4) : Math.floor(r() * 9) - 1); if (dt > T) dt = T;
+        const method = r() < 0.72 ? 'Chuyển khoản' : 'Tiền mặt';
+        if (c === '9' && i === 2 && n === curCourse) {
+          const half = fee / 2;
+          payments.push({ id: pid(), sid: s.id, course: n, date: dt, amount: half, method: 'Chuyển khoản', note: 'Đóng đợt 1/2' });
+          let d2 = addDays(dt, 11); if (d2 > T) d2 = T;
+          payments.push({ id: pid(), sid: s.id, course: n, date: d2, amount: half, method: 'Chuyển khoản', note: 'Đóng đợt 2/2' });
+        } else payments.push({ id: pid(), sid: s.id, course: n, date: dt, amount: fee, method, note });
+      }
+    });
+  });
+  payments.sort((a, b) => a.date < b.date ? -1 : 1);
+  return { students, sessions, payments, settings: defSettings(), sample: true };
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && Array.isArray(d.students) && Array.isArray(d.sessions) && Array.isArray(d.payments))
+        return { ...d, settings: { ...defSettings(), ...(d.settings || {}), fees: { ...FEES, ...((d.settings || {}).fees || {}) } } };
+    }
+  } catch (e) {}
+  return seed();
+}
+
+/* ---------- Chỉ mục & nghiệp vụ ---------- */
+function buildIndex(data) {
+  const pay = new Map(), sess = new Map(), state = {}, lastAmt = {}, stu = {};
+  data.students.forEach(s => { stu[s.id] = s; });
+  data.payments.forEach(p => { const k = p.sid + '|' + p.course; const o = pay.get(k) || { total: 0, list: [] }; o.total += p.amount; o.list.push(p); pay.set(k, o); });
+  pay.forEach(o => o.list.sort((a, b) => a.date < b.date ? -1 : 1));
+  data.sessions.forEach(s => { const k = s.cls + '|' + s.course; if (!sess.has(k)) sess.set(k, []); sess.get(k).push(s); });
+  sess.forEach(a => a.sort((x, y) => x.date < y.date ? -1 : 1));
+  CLASSES.forEach(c => {
+    let course = 0;
+    data.sessions.forEach(s => { if (s.cls === c && s.course > course) course = s.course; });
+    state[c] = { course: course || 1, done: course ? (sess.get(c + '|' + course) || []).length : 0 };
+  });
+  data.payments.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(p => { lastAmt[p.sid] = p.amount; });
+  return { pay, sess, state, lastAmt, stu };
+}
+const sessOf = (ix, c, n) => ix.sess.get(c + '|' + n) || [];
+const paidOf = (ix, sid, n) => ix.pay.get(sid + '|' + n);
+const feeFor = (data, ix, s) => ix.lastAmt[s.id] || data.settings.fees[s.cls] || 0;
+const isActive = s => s.status === 'Đang học';
+
+function reminders(data, ix) {
+  const rows = [];
+  CLASSES.forEach(c => {
+    const st = ix.state[c];
+    if (st.done < WARN) return;
+    data.students.filter(s => s.cls === c && isActive(s)).forEach(s => {
+      rows.push({ s, course: st.course, done: st.done, next: st.course + 1, paid: paidOf(ix, s.id, st.course + 1) });
+    });
+  });
+  return rows;
+}
+function debts(data, ix) {
+  const rows = [];
+  CLASSES.forEach(c => {
+    const st = ix.state[c];
+    if (!st.done) return;
+    data.students.filter(s => s.cls === c && isActive(s) && !paidOf(ix, s.id, st.course)).forEach(s => rows.push({ s, course: st.course, done: st.done }));
+  });
+  return rows;
+}
+function buildMsg(data, ix, s, course, done) {
+  const next = course + 1, set = data.settings;
+  const prog = done >= PER ? 'lớp đã hoàn thành Khóa ' + course + ' (8/8 buổi)' : 'lớp đã học ' + done + '/8 buổi của Khóa ' + course;
+  return 'Kính gửi Quý phụ huynh em ' + s.name + ' (Lớp ' + s.cls + '),\n' +
+    (set.center || 'Trung tâm') + ' xin thông báo: ' + prog + '. Học phí Khóa ' + next + ' (8 buổi) là ' + money(feeFor(data, ix, s)) + '.\n' +
+    'Kính mong Quý phụ huynh hoàn tất học phí trước buổi học đầu tiên của Khóa ' + next + '.' +
+    (set.bank ? '\nThông tin chuyển khoản: ' + set.bank + '\nNội dung CK: ' + s.id + ' ' + s.name + ' K' + next : '') +
+    '\nTrân trọng cảm ơn Quý phụ huynh!';
+}
+
+/* ---------- Kiểu dùng chung ---------- */
+const B = {
+  pri: 'inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-brand text-onbrand font-semibold hover:opacity-90 disabled:opacity-50 nowrap',
+  sec: 'inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl border border-line bg-card text-ink font-medium hover:bg-soft nowrap',
+  sm: 'inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-sm font-semibold nowrap',
+  icon: 'inline-flex items-center justify-center h-9 w-9 rounded-lg text-muted hover:bg-soft hover:text-ink'
+};
+const INP = 'h-11 w-full rounded-xl border border-line bg-card px-3 text-[16px] text-ink';
+const LBL = 'block text-sm font-medium text-muted mb-1';
+const CARD = 'rounded-2xl border border-line bg-card';
+const TH = 'text-left text-xs font-semibold text-muted px-3 py-2.5 border-b border-line bg-soft nowrap';
+const TD = 'px-3 py-3 border-b border-line align-top';
+
+/* ---------- Thành phần nhỏ ---------- */
+function Icon({ n, s = 18, c = '' }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    el.innerHTML = '';
+    try {
+      const L = window.lucide; if (!L) return;
+      const src = L.icons || L;
+      const node = n.split('|').map(k => src[k] || L[k]).find(Boolean);
+      if (!node) return;
+      const svg = L.createElement(node);
+      svg.setAttribute('width', s); svg.setAttribute('height', s);
+      el.appendChild(svg);
+    } catch (e) {}
+  }, [n, s]);
+  return html`<span ref=${ref} className=${'inline-flex shrink-0 items-center justify-center ' + c} style=${{ width: s, height: s }} aria-hidden="true"></span>`;
+}
+function Seg({ done, small }) {
+  return html`<div className="flex gap-1" role="img" aria-label=${done + ' trên 8 buổi'}>
+    ${Array.from({ length: PER }, (_, i) => html`<span key=${i} className=${'flex-1 rounded ' + (small ? 'h-1.5' : 'h-3') + ' ' +
+      (i < done ? (i >= WARN - 1 ? 'bg-amber' : 'bg-brand') : (i >= WARN - 1 ? 'bg-ambersoft' : 'bg-soft'))}></span>`)}
+  </div>`;
+}
+function PaidBadge({ p, course, prefix }) {
+  const t = (prefix ? 'K' + course + ': ' : '');
+  return p
+    ? html`<span className="inline-flex items-center gap-1 rounded-full bg-oksoft text-ok px-2.5 py-0.5 text-xs font-semibold nowrap"><${Icon} n="Check" s=${13}/>${t}Đã đóng</span>`
+    : html`<span className="inline-flex items-center gap-1 rounded-full bg-badsoft text-bad px-2.5 py-0.5 text-xs font-semibold nowrap">${t}Chưa đóng</span>`;
+}
+function Seg3({ value, onChange, opts }) {
+  return html`<div className="inline-flex flex-wrap rounded-xl border border-line bg-soft p-1 gap-1">
+    ${opts.map(([v, l]) => html`<button key=${v} type="button" onClick=${() => onChange(v)} aria-pressed=${value === v}
+      className=${'h-9 min-w-[44px] px-3 rounded-lg text-sm font-semibold ' + (value === v ? 'bg-brand text-onbrand' : 'text-muted hover:text-ink')}>${l}</button>`)}
+  </div>`;
+}
+function Modal({ title, onClose, children, wide }) {
+  useEffect(() => { const k = e => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
+  return html`<div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 sm:p-4" onMouseDown=${e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div role="dialog" aria-modal="true" className=${'pop w-full ' + (wide ? 'sm:max-w-3xl' : 'sm:max-w-lg') + ' max-h-[92vh] overflow-auto rounded-t-2xl sm:rounded-2xl bg-card text-ink shadow-2xl'}>
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-line bg-card px-5 py-3">
+        <h2 className="text-lg font-semibold">${title}</h2>
+        <button type="button" className=${B.icon} onClick=${onClose} aria-label="Đóng"><${Icon} n="X"/></button>
+      </div>
+      <div className="p-5">${children}</div>
+    </div>
+  </div>`;
+}
+function Empty({ text }) {
+  return html`<div className="px-4 py-10 text-center text-muted">${text}</div>`;
+}
+
+/* ---------- Tab 1: Tổng quan ---------- */
+function Dashboard({ app }) {
+  const { data, ix, openPay, copy, go } = app;
+  const [showPaid, setShowPaid] = useState(false);
+  const T = today(), mk = monthKey(T), pmk = monthKey(addDays(mk + '-01', -1));
+  const sumM = k => data.payments.filter(p => monthKey(p.date) === k).reduce((a, p) => a + p.amount, 0);
+  const thisM = sumM(mk), lastM = sumM(pmk);
+  const active = data.students.filter(isActive);
+  const rem = reminders(data, ix), remUn = rem.filter(r => !r.paid);
+  const debt = debts(data, ix);
+  const debtSum = debt.reduce((a, r) => a + feeFor(data, ix, r.s), 0);
+  const rows = (showPaid ? rem : remUn).slice().sort((a, b) => (!!a.paid - !!b.paid) || a.s.cls.localeCompare(b.s.cls) || byName(a.s, b.s));
+  const recent = data.payments.slice().sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 6);
+  const kpis = [
+    { l: 'Học sinh đang học', v: active.length, sub: (data.students.length - active.length) + ' em đã nghỉ · 4 khối lớp', ic: 'Users', tone: 'brand' },
+    { l: 'Thực thu ' + monthLabel(mk).toLowerCase(), v: money(thisM), sub: monthLabel(pmk) + ': ' + money(lastM), ic: 'Banknote', tone: 'ok' },
+    { l: 'Cần nhắc phí khóa sau', v: remUn.length, sub: 'Lớp đạt ≥ 6/8 buổi · ' + (rem.length - remUn.length) + ' em đã đóng trước', ic: 'Bell', tone: 'amber' },
+    { l: 'Đang nợ phí khóa hiện tại', v: debt.length, sub: 'Dự kiến cần thu ' + money(debtSum), ic: 'TriangleAlert|AlertTriangle', tone: 'bad' }
+  ];
+  const tone = { brand: 'bg-brandsoft text-brand', ok: 'bg-oksoft text-ok', amber: 'bg-ambersoft text-amber', bad: 'bg-badsoft text-bad' };
+  return html`<div className="space-y-6">
+    <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      ${kpis.map(k => html`<div key=${k.l} className=${CARD + ' p-4 sm:p-5'}>
+        <div className="flex items-start justify-between gap-2"><p className="text-sm text-muted leading-snug">${k.l}</p>
+          <span className=${'rounded-lg p-1.5 ' + tone[k.tone]}><${Icon} n=${k.ic} s=${18}/></span></div>
+        <p className="mt-2 text-[clamp(17px,4.6vw,30px)] font-bold leading-tight nowrap">${k.v}</p>
+        <p className="mt-1 text-[13px] text-muted">${k.sub}</p>
+      </div>`)}
+    </section>
+
+    <section className=${CARD + ' p-4 sm:p-5'}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+        <h2 className="text-lg font-semibold">Tiến độ khóa của từng lớp</h2>
+        <p className="text-[13px] text-muted">Mỗi khóa 8 buổi · từ buổi 6 (ô cam) hệ thống bật nhắc phí khóa sau</p>
+      </div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        ${CLASSES.map(c => {
+          const st = ix.state[c];
+          const msg = st.done >= PER ? 'Đã xong khóa — chuẩn bị Khóa ' + (st.course + 1) : st.done >= WARN ? 'Đến mốc nhắc phí Khóa ' + (st.course + 1) : 'Còn ' + (WARN - st.done) + ' buổi tới mốc nhắc phí';
+          const n = data.students.filter(s => s.cls === c && isActive(s)).length;
+          return html`<button type="button" key=${c} onClick=${() => go('diem-danh', c)} className="text-left rounded-xl border border-line p-4 hover:border-brand">
+            <div className="flex items-baseline justify-between gap-2"><span className="text-xl font-bold">Lớp ${c}</span><span className="text-sm text-muted nowrap">${n} HS</span></div>
+            <p className="mt-0.5 mb-3 text-sm"><b>Khóa ${st.course}</b> · đã dạy <b>${st.done}/8</b> buổi</p>
+            <${Seg} done=${st.done}/>
+            <p className=${'mt-3 text-[13px] font-medium ' + (st.done >= WARN ? 'text-amber' : 'text-muted')}>${msg}</p>
+          </button>`;
+        })}
+      </div>
+    </section>
+
+    <section className=${CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-line">
+        <div><h2 className="text-lg font-semibold">Danh sách cần nhắc đóng học phí ngay</h2>
+          <p className="text-[13px] text-muted">Tính theo số buổi LỚP đã dạy (≥ 6/8) · ${remUn.length}/${rem.length} em chưa đóng khóa kế tiếp</p></div>
+        <label className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
+          <input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" checked=${showPaid} onChange=${e => setShowPaid(e.target.checked)}/> Hiện cả em đã đóng trước
+        </label>
+      </div>
+      ${rows.length ? html`<div className="scroll"><table className="stack w-full text-sm">
+        <thead><tr><th className=${TH}>Học sinh</th><th className=${TH}>Lớp</th><th className=${TH}>Tiến độ hiện tại</th><th className=${TH}>Khóa kế tiếp</th><th className=${TH}>Thao tác</th></tr></thead>
+        <tbody>${rows.map(r => html`<tr key=${r.s.id} >
+          <td className=${TD}><div className="font-semibold">${r.s.name}</div><div className="text-xs text-muted nowrap">${r.s.id} · PH ${r.s.phone}</div></td>
+          <td className=${TD}>Lớp ${r.s.cls}</td>
+          <td className=${TD + ' nowrap'}><span className=${'font-semibold ' + (r.done >= PER ? 'text-bad' : 'text-amber')}>Lớp đã dạy ${r.done}/8 buổi</span> · Khóa ${r.course}</td>
+          <td className=${TD}><${PaidBadge} p=${r.paid} course=${r.next} prefix=${true}/>${r.paid ? html`<div className="text-xs text-muted mt-1 nowrap">${money(r.paid.total)} · ${fmtD(r.paid.list[r.paid.list.length - 1].date)}</div>` : null}</td>
+          <td className=${TD}><div className="flex flex-wrap gap-2">
+            ${r.paid ? null : html`<button type="button" className=${B.sm + ' bg-brand text-onbrand'} onClick=${() => openPay({ sid: r.s.id, course: r.next })}><${Icon} n="Banknote" s=${16}/>Thu tiền ngay</button>`}
+            <button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${() => copy(buildMsg(data, ix, r.s, r.course, r.done), 'Đã copy tin nhắn nhắc phí cho PH em ' + r.s.name + ' — dán vào Zalo để gửi.')}><${Icon} n="Copy" s=${16}/>Copy tin nhắn</button>
+          </div></td>
+        </tr>`)}</tbody></table></div>` : html`<${Empty} text=${rem.length ? 'Tất cả học sinh của các lớp đạt mốc đã đóng phí khóa kế tiếp.' : 'Chưa có lớp nào chạm mốc 6/8 buổi.'}/>`}
+    </section>
+
+    <div className="grid lg:grid-cols-2 gap-6">
+      <section className=${CARD}>
+        <div className="p-4 sm:p-5 border-b border-line"><h2 className="text-lg font-semibold">Đang nợ phí khóa hiện tại</h2>
+          <p className="text-[13px] text-muted">Học sinh đang học khóa nhưng chưa có giao dịch cho khóa đó</p></div>
+        ${debt.length ? html`<ul>${debt.map(r => html`<li key=${r.s.id} className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-line last:border-0">
+          <div><div className="font-semibold">${r.s.name}</div><div className="text-xs text-muted">Lớp ${r.s.cls} · Khóa ${r.course} · lớp đã dạy ${r.done}/8 buổi</div></div>
+          <button type="button" className=${B.sm + ' bg-brand text-onbrand'} onClick=${() => openPay({ sid: r.s.id, course: r.course })}>Thu phí</button>
+        </li>`)}</ul>` : html`<${Empty} text="Không có học sinh nợ phí khóa hiện tại."/>`}
+      </section>
+      <section className=${CARD}>
+        <div className="flex items-center justify-between gap-3 p-4 sm:p-5 border-b border-line"><h2 className="text-lg font-semibold">Giao dịch gần đây</h2>
+          <button type="button" className=${B.sm + ' text-brand hover:bg-brandsoft'} onClick=${() => go('bao-cao')}>Xem báo cáo</button></div>
+        ${recent.length ? html`<ul>${recent.map(p => { const s = ix.stu[p.sid]; return html`<li key=${p.id} className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-line last:border-0">
+          <div><div className="font-semibold">${s ? s.name : p.sid}</div><div className="text-xs text-muted">${fmtD(p.date)} · Lớp ${s ? s.cls : '?'} · Khóa ${p.course} · ${p.method}</div></div>
+          <span className="num font-semibold text-ok">+${money(p.amount)}</span></li>`; })}</ul>` : html`<${Empty} text="Chưa có giao dịch."/>`}
+      </section>
+    </div>
+  </div>`;
+}
+
+/* ---------- Tab 2: Điểm danh ---------- */
+function Attendance({ app }) {
+  const { data, ix, setData, notify, ask, focusCls, push } = app;
+  const defCourse = c => { const st = ix.state[c]; return st.done >= PER ? st.course + 1 : st.course; };
+  const [cls, setCls] = useState(focusCls || '6');
+  const [course, setCourse] = useState(() => defCourse(focusCls || '6'));
+  const [date, setDate] = useState(today());
+  const roster = data.students.filter(s => s.cls === cls && isActive(s) && (!s.start || s.start <= date)).sort(byName);
+  const later = data.students.filter(s => s.cls === cls && isActive(s) && s.start && s.start > date);
+  const list = sessOf(ix, cls, course);
+  const existing = list.find(s => s.date === date);
+  const [marks, setMarks] = useState({});
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    const m = {}; roster.forEach(s => { m[s.id] = (existing && existing.att[s.id]) || 'P'; });
+    setMarks(m); setDirty(false);
+  }, [cls, course, date, existing ? existing.id : '', data.students.length]);
+  const pickCls = c => { setCls(c); setCourse(defCourse(c)); };
+  // Một ngày dạy chỉ là 1 buổi của lớp: nếu ngày đã có buổi (ở khóa nào) thì mở đúng buổi đó, không tạo buổi trùng
+  const sameDay = data.sessions.find(s => s.cls === cls && s.date === date);
+  useEffect(() => { if (sameDay && sameDay.course !== course) setCourse(sameDay.course); }, [cls, date, sameDay ? sameDay.id : '']);
+  const maxC = Math.max(ix.state[cls].course + 1, course);
+  const st = ix.state[cls];
+  const pos = existing ? list.indexOf(existing) + 1 : list.length + 1;
+  const full = !existing && list.length >= PER;
+  const counts = { P: 0, CP: 0, KP: 0 }; roster.forEach(s => { counts[marks[s.id] || 'P']++; });
+  const setMark = (id, v) => { setMarks(m => ({ ...m, [id]: v })); setDirty(true); };
+  const allPresent = () => { const m = {}; roster.forEach(s => { m[s.id] = 'P'; }); setMarks(m); setDirty(true); };
+  const save = () => {
+    if (full) { notify('Khóa ' + course + ' đã đủ 8 buổi. Hãy chọn Khóa ' + (course + 1) + ' để điểm danh buổi mới.', 'err'); return; }
+    if (!roster.length) { notify('Lớp chưa có học sinh đang học.', 'err'); return; }
+    if (sameDay && !existing) { notify('Ngày ' + fmtD(date) + ' lớp ' + cls + ' đã có buổi ở Khóa ' + sameDay.course + ' — mỗi ngày chỉ tính 1 buổi.', 'err'); return; }
+    const att = { ...marks };
+    if (existing) {
+      setData(d => ({ ...d, sessions: d.sessions.map(s => s.id === existing.id ? { ...s, att } : s) }));
+      push({ action: 'upsertSession', session: { ...existing, att } });
+      notify('Đã cập nhật điểm danh buổi ' + pos + '/8 — Lớp ' + cls + ', Khóa ' + course + '.');
+      return;
+    }
+    const sess = { id: uid('S'), cls, course, date, att };
+    setData(d => ({ ...d, sessions: [...d.sessions, sess] }));
+    push({ action: 'upsertSession', session: sess });
+    const total = list.length + 1;
+    if (total === PER) notify('Hoàn thành Khóa ' + course + ' (8/8 buổi)! Buổi tới hãy chọn Khóa ' + (course + 1) + '. Danh sách nhắc phí đã cập nhật trên Tổng quan.', 'warn');
+    else if (total >= WARN) notify('Đã lưu buổi ' + total + '/8 — đã bật cảnh báo nhắc đóng phí Khóa ' + (course + 1) + ' trên Tổng quan.', 'warn');
+    else notify('Đã lưu buổi ' + total + '/8 của Khóa ' + course + ' — Lớp ' + cls + '.');
+    setDirty(false);
+  };
+  const del = () => ask('Xóa buổi điểm danh ' + fmtD(date) + '?', 'Buổi ' + pos + '/8 của Lớp ' + cls + ' – Khóa ' + course + ' sẽ bị xóa, tiến độ khóa giảm 1 buổi.', () => {
+    setData(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== existing.id) })); push({ action: 'deleteSession', id: existing.id }); notify('Đã xóa buổi điểm danh.');
+  });
+  return html`<div className="space-y-5">
+    <section className=${CARD + ' p-4 sm:p-5 grid gap-4 md:grid-cols-[auto_1fr_1fr] md:items-end'}>
+      <div><span className=${LBL}>Lớp</span><${Seg3} value=${cls} onChange=${pickCls} opts=${CLASSES.map(c => [c, 'Lớp ' + c])}/></div>
+      <div><label className=${LBL} htmlFor="dd-course">Khóa đang dạy</label>
+        <select id="dd-course" className=${INP} value=${course} onChange=${e => setCourse(Number(e.target.value))}>
+          ${Array.from({ length: maxC }, (_, i) => i + 1).map(n => { const k = sessOf(ix, cls, n).length; return html`<option key=${n} value=${n}>Khóa ${n} — ${k}/8 buổi${k >= PER ? ' (đã xong)' : ''}</option>`; })}
+        </select></div>
+      <div><label className=${LBL} htmlFor="dd-date">Ngày dạy</label>
+        <input id="dd-date" type="date" className=${INP} value=${date} onChange=${e => e.target.value && setDate(e.target.value)}/></div>
+    </section>
+
+    <section className=${CARD + ' p-4 sm:p-5'}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+        <h2 className="text-lg font-semibold">Lớp ${cls} · Khóa ${course} — Lớp đã dạy ${list.length}/8 buổi</h2>
+        <span className=${'text-sm font-semibold ' + (full ? 'text-bad' : existing ? 'text-brand' : 'text-muted')}>
+          ${full ? 'Khóa đã đủ 8 buổi' : existing ? 'Đang sửa buổi ' + pos + '/8 (' + fmtD(date) + ')' : 'Buổi mới — sẽ là buổi ' + pos + '/8'}</span>
+      </div>
+      <${Seg} done=${list.length}/>
+      ${list.length ? html`<div className="mt-3 flex flex-wrap gap-2">${list.map((s, i) => html`<button type="button" key=${s.id} onClick=${() => setDate(s.date)}
+        className=${'h-9 px-3 rounded-lg text-sm border ' + (s.date === date ? 'border-brand bg-brandsoft text-brand font-semibold' : 'border-line text-muted hover:text-ink')}>B${i + 1} · ${fmtD(s.date).slice(0, 5)}</button>`)}</div>` : null}
+      <p className="mt-3 text-[13px] text-muted">Tiến độ tính theo số buổi lớp đã lưu điểm danh: ngày nghỉ không lưu thì không tính buổi. Học sinh vắng chỉ ghi chuyên cần, vẫn theo tiến độ chung của lớp.</p>
+      ${st.course === course && st.done >= WARN ? html`<p className="mt-3 rounded-xl bg-ambersoft text-amber px-3 py-2 text-sm font-medium flex gap-2 items-start"><${Icon} n="Bell" s=${18}/>Lớp đã qua mốc 6/8 buổi — nhắc phụ huynh đóng phí Khóa ${course + 1}.</p>` : null}
+    </section>
+
+    <section className=${CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-line">
+        <p className="text-sm"><b>${roster.length}</b> HS · <span className="text-ok font-semibold">${counts.P} có mặt</span> · <span className="text-amber font-semibold">${counts.CP} có phép</span> · <span className="text-bad font-semibold">${counts.KP} không phép</span></p>
+        <button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${allPresent}><${Icon} n="CircleCheck|CheckCircle2" s=${16}/>Tất cả có mặt</button>
+        ${later.length ? html`<p className="w-full text-[13px] text-muted">Chưa hiện ${later.length} em bắt đầu học sau ngày ${fmtD(date)}: ${later.map(s => s.name + ' (từ ' + fmtD(s.start) + ')').join(', ')}.</p>` : null}
+      </div>
+      ${roster.length ? html`<ul>${roster.map(s => {
+        const absent = list.filter(x => x.att[s.id] === 'CP' || x.att[s.id] === 'KP').length;
+        const p = paidOf(ix, s.id, course);
+        const showNext = list.length >= WARN || (list.length + (existing ? 0 : 1)) >= WARN;
+        return html`<li key=${s.id} className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-line last:border-0">
+          <div className="min-w-[200px] flex-1"><div className="font-semibold">${s.name} <span className="text-xs font-normal text-muted">${s.id}</span></div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              <span className="inline-flex rounded-full bg-brandsoft text-brand px-2.5 py-0.5 text-xs font-semibold nowrap">Khóa ${course} · ${list.length}/8 buổi</span>
+              <${PaidBadge} p=${p} course=${course} prefix=${true}/>
+              ${showNext ? html`<${PaidBadge} p=${paidOf(ix, s.id, course + 1)} course=${course + 1} prefix=${true}/>` : null}
+              ${absent ? html`<span className="inline-flex rounded-full bg-soft text-muted px-2.5 py-0.5 text-xs font-medium nowrap">Chuyên cần: vắng ${absent} buổi</span>` : null}
+            </div></div>
+          <${Seg3} value=${marks[s.id] || 'P'} onChange=${v => setMark(s.id, v)} opts=${ATT.map(a => [a[0], a[2]])}/>
+        </li>`;
+      })}</ul>` : html`<${Empty} text="Lớp này chưa có học sinh đang học. Thêm học sinh ở nút “Học sinh” phía trên."/>`}
+      <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-line bg-card p-4 sm:px-5 rounded-b-2xl">
+        <span className="text-sm text-muted">${dirty ? 'Có thay đổi chưa lưu' : existing ? 'Đã lưu buổi này' : 'Chưa lưu'}</span>
+        <div className="flex gap-2">
+          ${existing ? html`<button type="button" className=${B.sec + ' text-bad'} onClick=${del}><${Icon} n="Trash2" s=${16}/>Xóa buổi</button>` : null}
+          <button type="button" className=${B.pri} onClick=${save} disabled=${full}><${Icon} n="Save" s=${18}/>Lưu điểm danh</button>
+        </div>
+      </div>
+    </section>
+  </div>`;
+}
+
+/* ---------- Tab 3: Học phí ---------- */
+function Fees({ app }) {
+  const { data, ix, openPay, delPay } = app;
+  const maxC = Math.max(1, ...CLASSES.map(c => ix.state[c].course + 1), ...data.payments.map(p => p.course));
+  const [cls, setCls] = useState('all');
+  const [course, setCourse] = useState(() => ix.state['6'].course);
+  const [stf, setStf] = useState('all');
+  const [q, setQ] = useState('');
+  const pickCls = c => { setCls(c); setCourse(ix.state[c === 'all' ? '6' : c].course); };
+  const inCls = s => cls === 'all' || s.cls === cls;
+  const rows = data.students.filter(s => inCls(s) && (isActive(s) || paidOf(ix, s.id, course)))
+    .map(s => ({ s, p: paidOf(ix, s.id, course), done: sessOf(ix, s.cls, course).length }))
+    .sort((a, b) => a.s.cls.localeCompare(b.s.cls) || byName(a.s, b.s));
+  const paidN = rows.filter(r => r.p).length, unN = rows.length - paidN;
+  const total = data.payments.filter(p => p.course === course && ix.stu[p.sid] && inCls(ix.stu[p.sid])).reduce((a, p) => a + p.amount, 0);
+  const pct = rows.length ? Math.round(paidN * 100 / rows.length) : 0;
+  const qq = q.trim().toLowerCase();
+  const shown = rows.filter(r => (stf === 'all' || (stf === 'paid' ? r.p : !r.p)) && (!qq || r.s.name.toLowerCase().includes(qq) || r.s.id.toLowerCase().includes(qq)));
+  const line = 'h-9 flex items-center';
+  return html`<div className="space-y-5">
+    <section className=${CARD + ' p-4 sm:p-5'}>
+      <div className="grid gap-4 md:grid-cols-[auto_minmax(0,220px)_1fr] md:items-end">
+        <div><span className=${LBL}>Lớp</span><${Seg3} value=${cls} onChange=${pickCls} opts=${[['all', 'Tất cả'], ...CLASSES.map(c => [c, c])]}/></div>
+        <div><label className=${LBL} htmlFor="hp-course">Khóa</label>
+          <select id="hp-course" className=${INP} value=${course} onChange=${e => setCourse(Number(e.target.value))}>
+            ${Array.from({ length: maxC }, (_, i) => i + 1).map(n => html`<option key=${n} value=${n}>Khóa ${n}</option>`)}</select></div>
+        <div className="flex md:justify-end"><button type="button" className=${B.pri} onClick=${() => openPay({ course, cls: cls === 'all' ? '6' : cls })}><${Icon} n="Plus"/>Thêm giao dịch thu phí</button></div>
+      </div>
+      <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-xl bg-soft p-4"><p className="text-sm text-muted">Tổng sĩ số ${cls === 'all' ? 'các lớp' : 'lớp ' + cls}</p><p className="text-2xl font-bold">${rows.length} <span className="text-base font-medium text-muted">HS</span></p></div>
+        <div className="rounded-xl bg-oksoft p-4"><p className="text-sm text-ok">Đã đóng Khóa ${course}</p><p className="text-2xl font-bold text-ok">${paidN} <span className="text-base font-medium">HS · ${pct}%</span></p>
+          <div className="mt-2 h-2 rounded-full bg-card overflow-hidden"><div className="h-full rounded-full bg-ok" style=${{ width: pct + '%' }}></div></div></div>
+        <div className="rounded-xl bg-badsoft p-4"><p className="text-sm text-bad">Chưa đóng Khóa ${course}</p><p className="text-2xl font-bold text-bad">${unN} <span className="text-base font-medium">HS</span></p></div>
+        <div className="rounded-xl bg-brandsoft p-4"><p className="text-sm text-brand">Tổng đã thu Khóa ${course}</p><p className="text-[clamp(20px,2.6vw,24px)] font-bold text-brand nowrap">${money(total)}</p></div>
+      </div>
+    </section>
+
+    <section className=${CARD}>
+      <div className="flex flex-wrap items-center gap-3 p-4 sm:p-5 border-b border-line">
+        <div className="relative flex-1 min-w-[200px]"><span className="absolute left-3 top-3 text-muted"><${Icon} n="Search" s=${18}/></span>
+          <input className=${INP + ' pl-10'} placeholder="Tìm tên hoặc mã HS" value=${q} onChange=${e => setQ(e.target.value)} aria-label="Tìm học sinh"/></div>
+        <${Seg3} value=${stf} onChange=${setStf} opts=${[['all', 'Tất cả'], ['paid', 'Đã đóng'], ['un', 'Chưa đóng']]}/>
+      </div>
+      ${shown.length ? html`<div className="scroll"><table className="stack w-full text-sm">
+        <thead><tr><th className=${TH}>Tên học sinh</th><th className=${TH}>Lớp</th><th className=${TH}>Khóa áp dụng</th><th className=${TH}>Tiến độ lớp</th><th className=${TH}>Trạng thái</th><th className=${TH + ' text-right'}>Số tiền đã đóng</th><th className=${TH}>Ngày chuyển khoản</th><th className=${TH}>Thao tác</th></tr></thead>
+        <tbody>${shown.map(r => html`<tr key=${r.s.id}>
+          <td className=${TD}><div className="font-semibold">${r.s.name}</div><div className="text-xs text-muted">${r.s.id}${r.s.start ? ' · học từ ' + fmtD(r.s.start) : ''}${isActive(r.s) ? '' : ' · ' + r.s.status}</div></td>
+          <td className=${TD + ' nowrap'}>Lớp ${r.s.cls}</td>
+          <td className=${TD + ' nowrap'}>Khóa ${course}</td>
+          <td className=${TD}><div className="nowrap font-medium">Lớp ${r.done}/8 buổi</div><div className="w-24 mt-1"><${Seg} done=${r.done} small=${true}/></div></td>
+          <td className=${TD}><${PaidBadge} p=${r.p} course=${course}/></td>
+          <td className=${TD + ' num'}>${r.p ? r.p.list.map(p => html`<div key=${p.id} className=${line + ' justify-end font-semibold'}>${money(p.amount)}</div>`) : html`<span className="text-muted">—</span>`}</td>
+          <td className=${TD}>${r.p ? r.p.list.map(p => html`<div key=${p.id} className=${line + ' gap-2 nowrap'}>${fmtD(p.date)} <span className="text-xs text-muted">${p.method === 'Chuyển khoản' ? 'CK' : 'TM'}</span></div>`) : html`<span className="text-muted">—</span>`}</td>
+          <td className=${TD}>
+            ${r.p ? r.p.list.map(p => html`<div key=${p.id} className=${line + ' gap-1'}>
+              <button type="button" className=${B.icon} aria-label="Sửa giao dịch" title="Sửa" onClick=${() => openPay(p)}><${Icon} n="Pencil" s=${16}/></button>
+              <button type="button" className=${B.icon + ' hover:text-bad'} aria-label="Xóa giao dịch" title="Xóa" onClick=${() => delPay(p)}><${Icon} n="Trash2" s=${16}/></button></div>`) : null}
+            <button type="button" className=${B.sm + ' mt-1 ' + (r.p ? 'border border-line hover:bg-soft' : 'bg-brand text-onbrand')} onClick=${() => openPay({ sid: r.s.id, course })}><${Icon} n=${r.p ? 'Plus' : 'Banknote'} s=${16}/>${r.p ? 'Thêm' : 'Nhập tiền / Thu phí'}</button>
+          </td>
+        </tr>`)}</tbody></table></div>` : html`<${Empty} text="Không có học sinh khớp bộ lọc."/>`}
+    </section>
+  </div>`;
+}
+
+/* ---------- Tab 4: Báo cáo ---------- */
+function Reports({ app }) {
+  const { data, ix, saveFile, openPay, delPay } = app;
+  const T = today();
+  const years = Array.from(new Set([Number(T.slice(0, 4)), ...data.payments.map(p => Number(p.date.slice(0, 4)))])).sort((a, b) => b - a);
+  const [year, setYear] = useState(Number(T.slice(0, 4)));
+  const [course, setCourse] = useState('all');
+  const [cls, setCls] = useState('all');
+  const [from, setFrom] = useState(T.slice(0, 7) + '-01');
+  const [to, setTo] = useState(lastDay(T.slice(0, 7)));
+  const maxC = Math.max(1, ...data.payments.map(p => p.course));
+  const list = data.payments.filter(p => {
+    const s = ix.stu[p.sid];
+    return (course === 'all' || p.course === Number(course)) && (cls === 'all' || (s && s.cls === cls)) && (!from || p.date >= from) && (!to || p.date <= to);
+  }).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  const total = list.reduce((a, p) => a + p.amount, 0);
+  const ck = list.filter(p => p.method === 'Chuyển khoản').reduce((a, p) => a + p.amount, 0);
+  const group = f => { const m = new Map(); list.forEach(p => { const k = f(p); const o = m.get(k) || { sum: 0, n: 0 }; o.sum += p.amount; o.n++; m.set(k, o); }); return [...m.entries()]; };
+  const byCourse = group(p => p.course).sort((a, b) => a[0] - b[0]);
+  const byMonth = group(p => monthKey(p.date)).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const setMonth = m => { const ym = year + '-' + pad(m); setFrom(ym + '-01'); setTo(lastDay(ym)); };
+  const activeM = from && to && from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && to === lastDay(from.slice(0, 7)) ? from.slice(0, 7) : '';
+  const rangeTxt = from || to ? (activeM ? monthLabel(activeM) : (from ? fmtD(from) : 'đầu') + ' → ' + (to ? fmtD(to) : 'nay')) : 'Toàn bộ thời gian';
+  const exportCsv = () => {
+    const cell = v => { const s = String(v == null ? '' : v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const head = ['Ngày CK', 'Mã HS', 'Họ tên', 'Lớp', 'Khóa', 'Số tiền (VNĐ)', 'Hình thức', 'Ghi chú'];
+    const body = list.map(p => { const s = ix.stu[p.sid] || {}; return [fmtD(p.date), p.sid, s.name, s.cls, 'Khóa ' + p.course, p.amount, p.method, p.note]; });
+    const all = [head, ...body, [], ['TỔNG CỘNG', '', '', '', '', total, '', rangeTxt]];
+    const csv = '﻿' + all.map(r => r.map(cell).join(',')).join('\r\n');
+    const tsv = all.map(r => r.map(v => String(v == null ? '' : v).replace(/\t|\n/g, ' ')).join('\t')).join('\n');
+    saveFile('bao-cao-hoc-phi_' + (from || 'dau') + '_' + (to || 'nay') + '.csv', csv, tsv);
+  };
+  const Sum = ({ title, rows, label }) => html`<section className=${CARD}>
+    <h3 className="px-4 py-3 border-b border-line font-semibold">${title}</h3>
+    ${rows.length ? html`<table className="w-full text-sm"><tbody>${rows.map(([k, o]) => html`<tr key=${k}>
+      <td className="px-4 py-2.5 border-b border-line">${label(k)} <span className="text-xs text-muted">· ${o.n} GD</span></td>
+      <td className="px-4 py-2.5 border-b border-line num font-semibold">${money(o.sum)}</td></tr>`)}
+      <tr><td className="px-4 py-2.5 font-semibold">Cộng</td><td className="px-4 py-2.5 num font-bold text-brand">${money(total)}</td></tr></tbody></table>` : html`<${Empty} text="Không có dữ liệu."/>`}
+  </section>`;
+  return html`<div className="space-y-5">
+    <section className=${CARD + ' p-4 sm:p-5 space-y-4'}>
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+        <div><label className=${LBL} htmlFor="bc-course">Khóa học</label>
+          <select id="bc-course" className=${INP} value=${course} onChange=${e => setCourse(e.target.value)}>
+            <option value="all">Tất cả khóa</option>${Array.from({ length: maxC }, (_, i) => i + 1).map(n => html`<option key=${n} value=${n}>Khóa ${n}</option>`)}</select></div>
+        <div><label className=${LBL} htmlFor="bc-cls">Lớp</label>
+          <select id="bc-cls" className=${INP} value=${cls} onChange=${e => setCls(e.target.value)}>
+            <option value="all">Tất cả lớp</option>${CLASSES.map(c => html`<option key=${c} value=${c}>Lớp ${c}</option>`)}</select></div>
+        <div><label className=${LBL} htmlFor="bc-from">Từ ngày (ngày CK)</label><input id="bc-from" type="date" className=${INP} value=${from} onChange=${e => setFrom(e.target.value)}/></div>
+        <div><label className=${LBL} htmlFor="bc-to">Đến ngày</label><input id="bc-to" type="date" className=${INP} value=${to} onChange=${e => setTo(e.target.value)}/></div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-muted mr-1">Chọn nhanh:</span>
+        <select className="h-9 rounded-lg border border-line bg-card px-2 text-sm" value=${year} onChange=${e => setYear(Number(e.target.value))} aria-label="Năm">
+          ${years.map(y => html`<option key=${y} value=${y}>${y}</option>`)}</select>
+        ${Array.from({ length: 12 }, (_, i) => i + 1).map(m => { const on = activeM === year + '-' + pad(m); return html`<button type="button" key=${m} onClick=${() => setMonth(m)}
+          className=${'h-9 min-w-[44px] px-2 rounded-lg text-sm font-semibold border ' + (on ? 'border-brand bg-brand text-onbrand' : 'border-line text-muted hover:text-ink')}>T${m}</button>`; })}
+        <button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${() => { setFrom(''); setTo(''); }}>Toàn bộ</button>
+      </div>
+    </section>
+
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="space-y-5">
+        <section className="rounded-2xl bg-brand text-onbrand p-5 sm:p-6 flex flex-wrap items-end justify-between gap-4">
+          <div><p className="text-sm opacity-90">Tổng thực thu · ${rangeTxt}${course !== 'all' ? ' · Khóa ' + course : ''}${cls !== 'all' ? ' · Lớp ' + cls : ''}</p>
+            <p className="text-[clamp(30px,5vw,46px)] font-bold leading-tight nowrap">${money(total)}</p>
+            <p className="text-sm opacity-90">${list.length} giao dịch · Chuyển khoản ${money(ck)} · Tiền mặt ${money(total - ck)}</p></div>
+          <button type="button" className="inline-flex items-center gap-2 h-11 px-4 rounded-xl bg-card text-ink font-semibold hover:opacity-90" onClick=${exportCsv}><${Icon} n="Download"/>Xuất CSV / Excel</button>
+        </section>
+        <section className=${CARD}>
+          <h3 className="px-4 sm:px-5 py-3 border-b border-line font-semibold">Sao kê chi tiết giao dịch</h3>
+          ${list.length ? html`<div className="scroll"><table className="stack w-full text-sm">
+            <thead><tr><th className=${TH}>Ngày CK</th><th className=${TH}>Học sinh</th><th className=${TH}>Lớp</th><th className=${TH}>Đóng cho</th><th className=${TH + ' text-right'}>Số tiền</th><th className=${TH}>Hình thức</th><th className=${TH}>Ghi chú</th><th className=${TH}></th></tr></thead>
+            <tbody>${list.map(p => { const s = ix.stu[p.sid]; return html`<tr key=${p.id}>
+              <td className=${TD + ' nowrap'}>${fmtD(p.date)}</td>
+              <td className=${TD}><div className="font-semibold">${s ? s.name : '(đã xóa)'}</div><div className="text-xs text-muted">${p.sid}</div></td>
+              <td className=${TD + ' nowrap'}>${s ? 'Lớp ' + s.cls : ''}</td>
+              <td className=${TD + ' nowrap'}>Khóa ${p.course}</td>
+              <td className=${TD + ' num font-semibold'}>${money(p.amount)}</td>
+              <td className=${TD + ' nowrap'}>${p.method}</td>
+              <td className=${TD + ' text-muted'}>${p.note}</td>
+              <td className=${TD}><div className="flex gap-1">
+                <button type="button" className=${B.icon} aria-label="Sửa giao dịch" title="Sửa" onClick=${() => openPay(p)}><${Icon} n="Pencil" s=${16}/></button>
+                <button type="button" className=${B.icon + ' hover:text-bad'} aria-label="Xóa giao dịch" title="Xóa" onClick=${() => delPay(p)}><${Icon} n="Trash2" s=${16}/></button></div></td>
+            </tr>`; })}</tbody></table></div>` : html`<${Empty} text="Không có giao dịch trong bộ lọc này."/>`}
+        </section>
+      </div>
+      <aside className="space-y-5">
+        <${Sum} title="Tổng hợp doanh thu theo Khóa" rows=${byCourse} label=${k => 'Khóa ' + k}/>
+        <${Sum} title="Tổng hợp thực thu theo Tháng" rows=${byMonth} label=${monthLabel}/>
+        <p className="text-[13px] text-muted px-1">Hai bảng dùng cùng bộ lọc: tiền của một khóa có thể rơi vào nhiều tháng, và một tháng có thể nhận tiền của nhiều khóa — cộng hai bảng phải bằng nhau.</p>
+      </aside>
+    </div>
+  </div>`;
+}
+
+/* ---------- Popup thu phí ---------- */
+function PayModal({ app, init, onClose }) {
+  const { data, ix, savePay, notify } = app;
+  const edit = !!init.id;
+  const s0 = init.sid ? ix.stu[init.sid] : null;
+  const [cls, setCls] = useState((s0 && s0.cls) || init.cls || '6');
+  const [sid, setSid] = useState(init.sid || '');
+  const [course, setCourse] = useState(init.course || '');
+  const [date, setDate] = useState(init.date || today());
+  const [amt, setAmt] = useState(init.amount ? fmtNum(init.amount) : s0 ? fmtNum(feeFor(data, ix, s0)) : '');
+  const [method, setMethod] = useState(init.method || 'Chuyển khoản');
+  const [note, setNote] = useState(init.note || '');
+  const students = data.students.filter(s => s.cls === cls && (isActive(s) || s.id === sid)).sort(byName);
+  const pickCls = c => { setCls(c); setSid(''); if (!edit) setAmt(''); };
+  const pickStu = id => {
+    setSid(id); const s = ix.stu[id]; if (!s) return;
+    if (!edit) { setAmt(fmtNum(feeFor(data, ix, s))); if (!course) { const st = ix.state[s.cls]; setCourse(st.done >= WARN ? st.course + 1 : st.course); } }
+  };
+  const prev = sid && course ? paidOf(ix, sid, Number(course)) : null;
+  const others = prev ? prev.list.filter(p => p.id !== init.id) : [];
+  const done = course ? sessOf(ix, cls, Number(course)).length : 0;
+  const submit = e => {
+    e.preventDefault();
+    const amount = digits(amt);
+    if (!sid) return notify('Chọn học sinh.', 'err');
+    if (!course || Number(course) < 1) return notify('Chọn khóa cần đóng.', 'err');
+    if (!date) return notify('Chọn ngày thực thu.', 'err');
+    if (!amount) return notify('Nhập số tiền đóng.', 'err');
+    savePay({ id: init.id || uid('GD'), sid, course: Number(course), date, amount, method, note: note.trim() });
+    notify((edit ? 'Đã cập nhật giao dịch: ' : 'Đã thu ') + money(amount) + ' — ' + ix.stu[sid].name + ', Khóa ' + course + '.');
+    onClose();
+  };
+  return html`<${Modal} title=${edit ? 'Sửa giao dịch thu phí' : 'Thu học phí'} onClose=${onClose}>
+    <form className="space-y-4" onSubmit=${submit}>
+      <div><span className=${LBL}>Lớp</span><${Seg3} value=${cls} onChange=${pickCls} opts=${CLASSES.map(c => [c, 'Lớp ' + c])}/></div>
+      <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-3">
+        <div><label className=${LBL} htmlFor="pm-stu">Học sinh</label>
+          <select id="pm-stu" className=${INP} value=${sid} onChange=${e => pickStu(e.target.value)}>
+            <option value="">— Chọn học sinh —</option>${students.map(s => html`<option key=${s.id} value=${s.id}>${s.name} (${s.id})</option>`)}</select></div>
+        <div><label className=${LBL} htmlFor="pm-course">Đóng cho</label>
+          <select id="pm-course" className=${INP} value=${course} onChange=${e => setCourse(Number(e.target.value))}>
+            <option value="">Khóa…</option>${Array.from({ length: Math.max(12, Number(course) || 0) }, (_, i) => i + 1).map(n => html`<option key=${n} value=${n}>Khóa ${n}</option>`)}</select></div>
+      </div>
+      ${course ? html`<p className="text-[13px] text-muted -mt-2">Lớp ${cls} · Khóa ${course}: đã dạy ${done}/8 buổi</p>` : null}
+      ${others.length ? html`<p className="rounded-xl bg-ambersoft text-amber px-3 py-2 text-sm">Học sinh đã có ${others.length} giao dịch cho Khóa ${course} (tổng ${money(others.reduce((a, p) => a + p.amount, 0))}). Giao dịch này sẽ được cộng thêm.</p>` : null}
+      <div className="grid grid-cols-2 gap-3">
+        <div><label className=${LBL} htmlFor="pm-date">Ngày thực thu / CK</label><input id="pm-date" type="date" className=${INP} value=${date} onChange=${e => setDate(e.target.value)}/></div>
+        <div><label className=${LBL} htmlFor="pm-amt">Số tiền đóng</label>
+          <div className="relative"><input id="pm-amt" inputMode="numeric" autoComplete="off" className=${INP + ' pr-9 text-right font-semibold'} placeholder="0" value=${amt}
+            onChange=${e => setAmt(fmtNum(digits(e.target.value)))}/><span className="absolute right-3 top-2.5 text-muted">₫</span></div></div>
+      </div>
+      <div className="flex flex-wrap gap-2 -mt-1">
+        ${[data.settings.fees[cls], ...(sid && ix.lastAmt[sid] && ix.lastAmt[sid] !== data.settings.fees[cls] ? [ix.lastAmt[sid]] : [])].filter(Boolean).map(v => html`<button type="button" key=${v} onClick=${() => setAmt(fmtNum(v))}
+          className="h-9 px-3 rounded-lg border border-line text-sm hover:bg-soft nowrap">${v === data.settings.fees[cls] ? 'Mức lớp ' + cls : 'Lần trước'}: ${money(v)}</button>`)}
+      </div>
+      <div><span className=${LBL}>Hình thức</span><${Seg3} value=${method} onChange=${setMethod} opts=${[['Chuyển khoản', 'Chuyển khoản'], ['Tiền mặt', 'Tiền mặt']]}/></div>
+      <div><label className=${LBL} htmlFor="pm-note">Ghi chú</label><input id="pm-note" className=${INP} value=${note} onChange=${e => setNote(e.target.value)} placeholder="VD: Giảm anh chị em, đóng đợt 1…"/></div>
+      <div className="flex justify-end gap-2 pt-2"><button type="button" className=${B.sec} onClick=${onClose}>Hủy</button><button type="submit" className=${B.pri}><${Icon} n="Check"/>${edit ? 'Lưu thay đổi' : 'Lưu phiếu thu'}</button></div>
+    </form>
+  <//>`;
+}
+
+/* ---------- Popup học sinh ---------- */
+function StudentsModal({ app, onClose }) {
+  const { data, setData, notify, push } = app;
+  const blank = { id: '', name: '', cls: '6', phone: '', start: today(), status: 'Đang học' };
+  const [f, setF] = useState('6');
+  const [form, setForm] = useState(blank);
+  const list = data.students.filter(s => f === 'all' || s.cls === f).sort((a, b) => a.cls.localeCompare(b.cls) || byName(a, b));
+  const up = (k, v) => setForm(x => ({ ...x, [k]: v }));
+  const submit = e => {
+    e.preventDefault();
+    const name = form.name.trim(); if (!name) return notify('Nhập họ tên học sinh.', 'err');
+    if (form.id) { const st = { ...form, name, phone: form.phone.trim() }; setData(d => ({ ...d, students: d.students.map(s => s.id === form.id ? st : s) })); push({ action: 'upsertStudent', student: st }); notify('Đã cập nhật ' + name + '.'); }
+    else {
+      const nums = data.students.filter(s => s.cls === form.cls).map(s => Number(s.id.slice(-2)) || 0);
+      const id = 'HS' + form.cls + pad(Math.max(0, ...nums) + 1);
+      const st = { ...form, id, name, phone: form.phone.trim() };
+      setData(d => ({ ...d, students: [...d.students, st] }));
+      push({ action: 'upsertStudent', student: st });
+      notify('Đã thêm ' + name + ' (' + id + ').');
+    }
+    setForm({ ...blank, cls: form.cls }); setF(form.cls);
+  };
+  return html`<${Modal} title="Danh sách học sinh" onClose=${onClose} wide=${true}>
+    <form onSubmit=${submit} className="rounded-xl bg-soft p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.5fr_80px_1fr] lg:items-end">
+      <div><label className=${LBL} htmlFor="st-name">${form.id ? 'Sửa ' + form.id : 'Họ tên học sinh mới'}</label><input id="st-name" className=${INP} value=${form.name} onChange=${e => up('name', e.target.value)} placeholder="Nguyễn Văn A"/></div>
+      <div><label className=${LBL} htmlFor="st-cls">Lớp</label><select id="st-cls" className=${INP} value=${form.cls} onChange=${e => up('cls', e.target.value)}>${CLASSES.map(c => html`<option key=${c} value=${c}>${c}</option>`)}</select></div>
+      <div><label className=${LBL} htmlFor="st-phone">SĐT phụ huynh</label><input id="st-phone" inputMode="tel" className=${INP} value=${form.phone} onChange=${e => up('phone', e.target.value)} placeholder="09xx xxx xxx"/></div>
+      <div><label className=${LBL} htmlFor="st-start">Ngày bắt đầu học</label><input id="st-start" type="date" className=${INP} value=${form.start || ''} onChange=${e => up('start', e.target.value)}/></div>
+      <div><label className=${LBL} htmlFor="st-status">Trạng thái</label><select id="st-status" className=${INP} value=${form.status} onChange=${e => up('status', e.target.value)}><option>Đang học</option><option>Bảo lưu</option><option>Nghỉ học</option></select></div>
+      <div className="flex gap-2">${form.id ? html`<button type="button" className=${B.sec} onClick=${() => setForm(blank)}>Hủy</button>` : null}<button type="submit" className=${B.pri}><${Icon} n=${form.id ? 'Save' : 'UserPlus'}/>${form.id ? 'Lưu' : 'Thêm'}</button></div>
+    </form>
+    <div className="mt-4 mb-2"><${Seg3} value=${f} onChange=${setF} opts=${[['all', 'Tất cả'], ...CLASSES.map(c => [c, 'Lớp ' + c])]}/></div>
+    <div className="scroll"><table className="stack w-full text-sm">
+      <thead><tr><th className=${TH}>Mã HS</th><th className=${TH}>Họ tên</th><th className=${TH}>Lớp</th><th className=${TH}>SĐT phụ huynh</th><th className=${TH}>Bắt đầu học</th><th className=${TH}>Trạng thái</th><th className=${TH}></th></tr></thead>
+      <tbody>${list.map(s => html`<tr key=${s.id}>
+        <td className=${TD + ' nowrap text-muted'}>${s.id}</td><td className=${TD + ' font-semibold'}>${s.name}</td><td className=${TD}>${s.cls}</td>
+        <td className=${TD + ' nowrap'}>${s.phone}</td>
+        <td className=${TD + ' nowrap'}>${s.start ? fmtD(s.start) : html`<span className="text-muted">—</span>`}</td>
+        <td className=${TD}><span className=${'rounded-full px-2.5 py-0.5 text-xs font-semibold nowrap ' + (isActive(s) ? 'bg-oksoft text-ok' : 'bg-soft text-muted')}>${s.status}</span></td>
+        <td className=${TD}><button type="button" className=${B.icon} aria-label=${'Sửa ' + s.name} onClick=${() => setForm({ start: '', ...s })}><${Icon} n="Pencil" s=${16}/></button></td>
+      </tr>`)}</tbody></table></div>
+    <p className="mt-3 text-[13px] text-muted">Học sinh nghỉ/bảo lưu không xuất hiện trong điểm danh và danh sách nhắc phí, nhưng giao dịch cũ vẫn giữ trong báo cáo. Học sinh chỉ hiện trong điểm danh từ ngày bắt đầu học trở đi.</p>
+  <//>`;
+}
+
+/* ---------- Popup cài đặt ---------- */
+function SettingsModal({ app, onClose }) {
+  const { data, setData, notify, ask, saveFile, copy, online, pushAll, editSettings, commitSettings } = app;
+  const set = data.settings;
+  const up = (k, v) => editSettings(st => ({ ...st, [k]: v }));
+  const upFee = (c, v) => editSettings(st => ({ ...st, fees: { ...st.fees, [c]: digits(v) } }));
+  useEffect(() => () => commitSettings(), []);
+  const json = () => JSON.stringify(data, null, 1);
+  const onFile = e => {
+    const file = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    file.text().then(t => {
+      const d = JSON.parse(t);
+      if (!d || !Array.isArray(d.students) || !Array.isArray(d.sessions) || !Array.isArray(d.payments)) throw new Error('bad');
+      ask('Khôi phục từ file sao lưu?', 'Dữ liệu hiện tại' + (online ? ' TRÊN GOOGLE SHEETS' : '') + ' sẽ được thay bằng file "' + file.name + '" (' + d.students.length + ' HS, ' + d.payments.length + ' giao dịch).', () => {
+        const nd = { ...normalize(d), sample: false, settings: { ...defSettings(), ...(d.settings || {}) } };
+        setData(nd); if (online) pushAll(nd); notify('Đã khôi phục dữ liệu.');
+      });
+    }).catch(() => notify('File không đúng định dạng sao lưu.', 'err'));
+  };
+  return html`<${Modal} title="Cài đặt & sao lưu" onClose=${onClose}>
+    <div className="space-y-5">
+      <div><label className=${LBL} htmlFor="cd-center">Tên trung tâm / lớp (dùng trong tin nhắn nhắc phí)</label><input id="cd-center" className=${INP} value=${set.center} onChange=${e => up('center', e.target.value)}/></div>
+      <div><label className=${LBL} htmlFor="cd-bank">Thông tin chuyển khoản (tùy chọn)</label><input id="cd-bank" className=${INP} value=${set.bank} onChange=${e => up('bank', e.target.value)} placeholder="VD: Vietcombank – Nguyễn Văn A"/></div>
+      ${online ? html`<p className="-mt-2 text-[13px] text-ok font-medium">Các mục trên tự lưu vào sheet CaiDat, dùng chung mọi thiết bị.</p>` : null}
+      <div><span className=${LBL}>Mức học phí gợi ý mỗi khóa (vẫn sửa tự do khi thu)</span>
+        <div className="grid grid-cols-2 gap-3">${CLASSES.map(c => html`<div key=${c} className="relative"><span className="absolute left-3 top-2.5 text-sm text-muted">Lớp ${c}</span>
+          <input inputMode="numeric" aria-label=${'Học phí lớp ' + c} className=${INP + ' pl-16 pr-8 text-right font-semibold'} value=${fmtNum(set.fees[c])} onChange=${e => upFee(c, e.target.value)}/><span className="absolute right-3 top-2.5 text-muted">₫</span></div>`)}</div></div>
+      <div className="rounded-xl bg-soft p-4 space-y-3">
+        <p className="text-sm"><b>Sao lưu.</b> ${online ? 'Dữ liệu chính nằm trên Google Sheets. Có thể tải thêm file sao lưu JSON để cất giữ.' : 'Dữ liệu chỉ lưu trên trình duyệt của máy này. Hãy tải file sao lưu định kỳ, hoặc kết nối Google Sheets để dùng chung nhiều thiết bị.'}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className=${B.sec} onClick=${() => saveFile('sao-luu-diem-danh-hoc-phi_' + today() + '.json', json())}><${Icon} n="Download" s=${16}/>Tải file sao lưu</button>
+          <label className=${B.sec + ' cursor-pointer'}><${Icon} n="Upload" s=${16}/>Khôi phục từ file<input type="file" accept=".json,application/json" className="sr-only" onChange=${onFile}/></label>
+          <button type="button" className=${B.sec} onClick=${() => copy(json(), 'Đã copy toàn bộ dữ liệu (JSON).')}><${Icon} n="Copy" s=${16}/>Copy dữ liệu</button>
+        </div>
+      </div>
+      ${online ? html`<p className="rounded-xl border border-line p-4 text-sm text-muted">Đang dùng Google Sheets: muốn xóa dữ liệu, hãy xóa các dòng trực tiếp trong file Sheets rồi bấm “Làm mới”.</p>` : html`<div className="rounded-xl border border-line p-4 space-y-2">
+        <p className="text-sm"><b>Bắt đầu dùng thật:</b> xóa toàn bộ học sinh, điểm danh và giao dịch mẫu (giữ cài đặt).</p>
+        <button type="button" className=${B.sec + ' text-bad'} onClick=${() => ask('Xóa toàn bộ dữ liệu?', 'Tất cả học sinh, buổi điểm danh và giao dịch sẽ bị xóa. Nên tải file sao lưu trước.', () => { setData(d => ({ students: [], sessions: [], payments: [], settings: d.settings, sample: false })); notify('Đã xóa dữ liệu. Thêm học sinh ở nút “Học sinh”.'); onClose(); })}><${Icon} n="Trash2" s=${16}/>Xóa toàn bộ dữ liệu</button>
+      </div>`}
+    </div>
+  <//>`;
+}
+
+/* ---------- Ứng dụng ---------- */
+/* ---------- Popup kết nối Google Sheets ---------- */
+function ConnModal({ app, onClose }) {
+  const { conn, online, connect, disconnect, sync, pendingN } = app;
+  const [url, setUrl] = useState(conn.url || GOOGLE_SCRIPT_URL || '');
+  const [key, setKey] = useState(conn.key || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const test = e => {
+    e.preventDefault();
+    const u = url.trim();
+    if (!IN_GAS && !/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) { setErr('Link phải có dạng https://script.google.com/macros/s/…/exec'); return; }
+    setBusy(true); setErr('');
+    connect({ url: IN_GAS ? '' : u, key: key.trim() }).then(() => { setBusy(false); onClose(); }).catch(er => { setBusy(false); setErr(er.message); });
+  };
+  return html`<${Modal} title="Kết nối Google Sheets" onClose=${onClose}>
+    <form className="space-y-4" onSubmit=${test}>
+      <p className=${'rounded-xl px-3 py-2 text-sm font-medium ' + (online ? (sync.st === 'error' ? 'bg-badsoft text-bad' : 'bg-oksoft text-ok') : 'bg-soft text-muted')}>
+        ${online ? (sync.st === 'error' ? 'Đã cấu hình nhưng đang lỗi: ' + sync.msg : 'Đang dùng chung dữ liệu qua Google Sheets' + (pendingN ? ' · ' + pendingN + ' thao tác chờ gửi' : '')) : 'Chưa kết nối — dữ liệu chỉ nằm trên máy này.'}</p>
+      ${IN_GAS ? html`<p className="text-sm text-muted">Ứng dụng đang chạy trực tiếp trong Google Apps Script nên tự nối với file Sheets, không cần dán link.</p>` : html`<div><label className=${LBL} htmlFor="cn-url">Link Web App (GOOGLE_SCRIPT_URL)</label>
+        <input id="cn-url" className=${INP} value=${url} onChange=${e => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" autoComplete="off"/></div>`}
+      <div><label className=${LBL} htmlFor="cn-key">Mã bảo mật (chỉ khi đã đặt SECRET trong Code.gs)</label>
+        <input id="cn-key" className=${INP} value=${key} onChange=${e => setKey(e.target.value)} placeholder="Để trống nếu không dùng" autoComplete="off"/></div>
+      ${err ? html`<p className="rounded-xl bg-badsoft text-bad px-3 py-2 text-sm">${err}</p>` : null}
+      <p className="text-[13px] text-muted">Khi bấm kết nối, ứng dụng tải dữ liệu từ 4 sheet HocSinh, BuoiDay, HocPhi, CaiDat. Nếu file Sheets còn trống, bạn được hỏi có đẩy dữ liệu đang có trên máy lên không.</p>
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        ${online && !IN_GAS ? html`<button type="button" className=${B.sec + ' text-bad mr-auto'} onClick=${() => { disconnect(); onClose(); }}>Ngắt kết nối</button>` : null}
+        <button type="button" className=${B.sec} onClick=${onClose}>Đóng</button>
+        <button type="submit" className=${B.pri} disabled=${busy}><${Icon} n=${busy ? 'LoaderCircle|Loader2' : 'Link'} s=${18} c=${busy ? 'animate-spin' : ''}/>${busy ? 'Đang kiểm tra…' : 'Lưu & kết nối'}</button>
+      </div>
+    </form>
+  <//>`;
+}
+
+/* ---------- Ứng dụng ---------- */
+function App() {
+  const [data, setData] = useState(load);
+  const ix = useMemo(() => buildIndex(data), [data]);
+  const hashTab = () => { const h = location.hash.slice(1); return TABS.some(t => t.id === h) ? h : 'tong-quan'; };
+  const [tab, setTab] = useState(hashTab);
+  const [focusCls, setFocusCls] = useState('');
+  const [pay, setPay] = useState(null);
+  const [modal, setModal] = useState('');
+  const [conf, setConf] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [conn, setConn] = useState(loadConn);
+  const online = isOnline(conn);
+  const [sync, setSync] = useState({ st: online ? 'loading' : 'local', msg: '', at: null });
+  const [booting, setBooting] = useState(online);
+  const dl = useRef(null), tm = useRef(0), connRef = useRef(conn), q = useRef(loadPending()), flushP = useRef(null);
+  connRef.current = conn;
+  const dataRef = useRef(data); dataRef.current = data;
+  const setDirty = useRef(false), setTm = useRef(0);
+  const [pendingN, setPendingN] = useState(q.current.length);
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} }, [data]);
+  const notify = (text, kind) => { clearTimeout(tm.current); setToast({ text, kind: kind || 'ok', k: Date.now() }); tm.current = setTimeout(() => setToast(null), kind === 'err' ? 5000 : 3800); };
+  const ask = (title, text, onOk, opt) => setConf({ title, text, onOk, ...(opt || {}) });
+
+  /* --- Đồng bộ: hàng đợi gửi lần lượt, giữ lại khi mất mạng --- */
+  const persistQ = () => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(q.current)); } catch (e) {} setPendingN(q.current.length); };
+  const flush = () => {
+    if (flushP.current) return flushP.current;
+    if (!q.current.length || !isOnline(connRef.current)) return Promise.resolve();
+    setSync(x => ({ ...x, st: 'saving' }));
+    const step = () => q.current.length
+      ? gasCall(connRef.current, q.current[0]).then(() => { q.current.shift(); persistQ(); return step(); })
+      : Promise.resolve();
+    flushP.current = step().then(() => { flushP.current = null; setSync({ st: 'ok', msg: '', at: new Date() }); },
+      e => { flushP.current = null; const m = e instanceof TypeError ? 'Mất kết nối tới Google Sheets' : e.message; setSync({ st: 'error', msg: m, at: null }); throw new Error(m); });
+    return flushP.current;
+  };
+  const push = op => { if (!isOnline(connRef.current)) return; q.current.push(op); persistQ(); flush().catch(() => {}); };
+  const payRow = (p, stuMap) => { const s = (stuMap || ix.stu)[p.sid] || {}; return { ...p, name: s.name || '', cls: s.cls || '' }; };
+  const pushAll = d => { const m = {}; d.students.forEach(s => { m[s.id] = s; }); q.current = [{ action: 'importAll', students: d.students, sessions: d.sessions, payments: d.payments.map(p => payRow(p, m)), settings: d.settings || dataRef.current.settings }]; persistQ(); return flush(); };
+  // Cài đặt: sửa đến đâu hiện đến đó, gửi lên sheet CaiDat sau 0,9 giây ngừng gõ (hoặc khi đóng cửa sổ Cài đặt)
+  const commitSettings = () => { clearTimeout(setTm.current); if (!setDirty.current) return; setDirty.current = false; push({ action: 'saveSettings', settings: dataRef.current.settings }); };
+  const editSettings = fn => { setData(d => ({ ...d, settings: fn(d.settings) })); setDirty.current = true; clearTimeout(setTm.current); setTm.current = setTimeout(commitSettings, 900); };
+  const seedSettings = n => { if (!n.settings) push({ action: 'saveSettings', settings: dataRef.current.settings }); };
+  const refresh = (silent) => {
+    setSync(x => ({ ...x, st: 'loading' }));
+    return flush().then(() => fetchAllData(connRef.current)).then(n => {
+      setData(d => ({ ...n, settings: mergeSettings(d.settings, n.settings), sample: false }));
+      seedSettings(n);
+      setSync({ st: 'ok', msg: '', at: new Date() });
+      if (!silent) notify('Đã tải dữ liệu mới nhất từ Google Sheets.');
+    }).catch(e => { setSync({ st: 'error', msg: e.message, at: null }); if (!silent) notify(e.message, 'err'); })
+      .finally(() => setBooting(false));
+  };
+  const connect = c => fetchAllData(c).then(n => {
+    const apply = (nd, text) => {
+      saveConn(c); connRef.current = c; setConn(c); q.current = []; persistQ();
+      setData(d => ({ ...nd, settings: mergeSettings(d.settings, nd.settings), sample: false })); setSync({ st: 'ok', msg: '', at: new Date() }); notify(text);
+    };
+    const empty = !n.students.length && !n.sessions.length && !n.payments.length;
+    if (empty && data.students.length) {
+      ask('Google Sheets đang trống', 'Đẩy dữ liệu đang có trên máy (' + data.students.length + ' HS, ' + data.sessions.length + ' buổi, ' + data.payments.length + ' giao dịch) lên Google Sheets?', () => {
+        const cur = { students: data.students, sessions: data.sessions, payments: data.payments };
+        apply(cur, 'Đã kết nối. Đang đẩy dữ liệu lên Google Sheets…');
+        pushAll(cur).then(() => notify('Đã đẩy toàn bộ dữ liệu lên Google Sheets.')).catch(e => notify('Lỗi khi đẩy dữ liệu: ' + e.message, 'err'));
+      }, { okText: 'Đẩy dữ liệu lên', cancelText: 'Bắt đầu với bảng trống', onCancel: () => { apply(n, 'Đã kết nối Google Sheets (bảng trống).'); seedSettings(n); } });
+      return;
+    }
+    apply(n, 'Đã kết nối Google Sheets: ' + n.students.length + ' HS, ' + n.payments.length + ' giao dịch.');
+    seedSettings(n);
+  });
+  const disconnect = () => { const c = { url: '', key: '' }; saveConn(c); connRef.current = c; setConn(c); q.current = []; persistQ(); setSync({ st: 'local', msg: '', at: null }); notify('Đã ngắt kết nối. Dữ liệu hiện tại vẫn giữ trên máy này.'); };
+
+  useEffect(() => {
+    try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl.current = d; }).catch(() => {}); } catch (e) {}
+    if (online) refresh(true);
+    const f = () => setTab(hashTab()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
+  }, []);
+  const go = (id, c) => { if (c) setFocusCls(c); setTab(id); try { location.hash = id; } catch (e) {} scrollTo(0, 0); };
+  const copy = (text, okMsg) => {
+    try {
+      if (!navigator.clipboard) throw new Error('no');
+      navigator.clipboard.writeText(text).then(() => notify(okMsg || 'Đã copy.')).catch(() => setMsg(text));
+    } catch (e) { setMsg(text); }
+  };
+  const saveFile = (name, text, fallback) => {
+    const d = dl.current;
+    if (!d) {
+      try {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: name.endsWith('.csv') ? 'text/csv;charset=utf-8' : 'application/json' }));
+        a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        notify('Đã tải file ' + name);
+      } catch (e) { copy(fallback || text, 'Không lưu được file — đã copy dữ liệu, hãy dán vào Excel / Google Sheets.'); }
+      return;
+    }
+    d.save({ filename: name, data: text }).then(() => notify('Đã lưu file ' + name))
+      .catch(e => { if (e && e.code === 'declined') notify('Đã hủy lưu file.', 'err'); else setMsg(fallback || text); });
+  };
+  const savePay = p => { setData(d => ({ ...d, payments: d.payments.some(x => x.id === p.id) ? d.payments.map(x => x.id === p.id ? p : x) : [...d.payments, p] })); push({ action: 'upsertPayment', payment: payRow(p) }); };
+  const delPay = p => { const s = ix.stu[p.sid]; ask('Xóa giao dịch này?', (s ? s.name : p.sid) + ' · Khóa ' + p.course + ' · ' + money(p.amount) + ' · ' + fmtD(p.date), () => { setData(d => ({ ...d, payments: d.payments.filter(x => x.id !== p.id) })); push({ action: 'deletePayment', id: p.id }); notify('Đã xóa giao dịch.'); }); };
+  const app = { data, ix, setData, notify, ask, copy, saveFile, savePay, delPay, go, focusCls, push, pushAll, editSettings, commitSettings, online, conn, connect, disconnect, sync, pendingN, openPay: init => setPay(init || {}) };
+  const toneT = { ok: 'bg-ink text-bg', warn: 'bg-amber text-onbrand', err: 'bg-bad text-onbrand' };
+  const hh = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
+  const syncTxt = !online ? 'Lưu trên máy này' : sync.st === 'loading' ? 'Đang tải từ Google Sheets…' : sync.st === 'saving' ? 'Đang lưu lên Google Sheets…'
+    : sync.st === 'error' ? 'Lỗi đồng bộ' + (pendingN ? ' · ' + pendingN + ' thao tác chờ gửi' : '') : 'Google Sheets · đã đồng bộ' + (sync.at ? ' ' + hh(sync.at) : '');
+  const HB = 'inline-flex items-center gap-2 h-11 px-3 sm:px-4 rounded-xl border border-white/30 hover:bg-white/10 font-medium';
+  return html`<div className="min-h-screen pb-24">
+    ${online && (sync.st === 'loading' || sync.st === 'saving') ? html`<div className="fixed top-0 inset-x-0 z-[70] h-1 overflow-hidden bg-brandsoft"><div className="h-full w-1/3 bg-amber animate-pulse"></div></div>` : null}
+    <header className="bg-brand text-onbrand">
+      <div className="mx-auto max-w-[1240px] px-4 pt-5 sm:pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="rounded-xl bg-card text-brand p-2"><${Icon} n="GraduationCap" s=${26}/></span>
+            <div><h1 className="text-[clamp(20px,3vw,28px)] font-bold leading-tight">Sổ điểm danh & học phí</h1>
+              <p className="text-sm opacity-90">${data.settings.center || 'Trung tâm dạy thêm'} · Khối 6 – 9 · khóa 8 buổi</p>
+              <p className="mt-0.5 inline-flex items-center gap-1.5 text-[13px] opacity-90"><span className=${'h-2 w-2 rounded-full ' + (!online ? 'bg-white/60' : sync.st === 'error' ? 'bg-bad' : sync.st === 'ok' ? 'bg-ok' : 'bg-amber')}></span>${syncTxt}</p></div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            ${online ? html`<button type="button" className=${HB} onClick=${() => refresh(false)} disabled=${sync.st === 'loading'} aria-label="Làm mới dữ liệu"><${Icon} n="RefreshCw" s=${18} c=${sync.st === 'loading' ? 'animate-spin' : ''}/><span className="hidden sm:inline">Làm mới</span></button>` : null}
+            <button type="button" className=${HB} onClick=${() => setModal('kn')} aria-label="Cài đặt kết nối Google Sheets"><${Icon} n="Sheet|Table" s=${18}/><span className="hidden sm:inline">${online ? 'Google Sheets' : 'Cài đặt kết nối'}</span></button>
+            <button type="button" className=${HB} onClick=${() => setModal('hs')}><${Icon} n="Users" s=${18}/><span>Học sinh</span></button>
+            <button type="button" className=${HB} onClick=${() => setModal('cd')} aria-label="Cài đặt"><${Icon} n="Settings" s=${18}/><span className="hidden sm:inline">Cài đặt</span></button>
+          </div>
+        </div>
+        <nav className="scroll mt-5 flex gap-1" aria-label="Chức năng">
+          ${TABS.map(t => html`<button type="button" key=${t.id} onClick=${() => go(t.id)} aria-current=${tab === t.id ? 'page' : undefined}
+            className=${'flex-none inline-flex items-center gap-2 h-12 px-4 rounded-t-xl font-semibold ' + (tab === t.id ? 'bg-bg text-brand' : 'text-onbrand opacity-85 hover:opacity-100 hover:bg-white/10')}>
+            <${Icon} n=${t.icon} s=${18}/>${t.label}</button>`)}
+        </nav>
+      </div>
+    </header>
+    ${online && sync.st === 'error' ? html`<div className="mx-auto max-w-[1240px] px-4 pt-5"><div className="rounded-2xl bg-badsoft text-bad p-4 flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm font-medium">${sync.msg}${pendingN ? ' — ' + pendingN + ' thao tác vẫn được giữ trên máy và sẽ gửi lại.' : ''}</p>
+      <div className="flex gap-2">${pendingN ? html`<button type="button" className=${B.sm + ' bg-bad text-onbrand'} onClick=${() => flush().then(() => notify('Đã gửi xong lên Google Sheets.')).catch(e => notify(e.message, 'err'))}>Gửi lại</button>` : null}
+        <button type="button" className=${B.sm + ' border border-current'} onClick=${() => refresh(false)}>Làm mới</button></div>
+    </div></div>` : null}
+    <main className="mx-auto max-w-[1240px] px-4 py-6">
+      ${tab === 'tong-quan' ? html`<${Dashboard} app=${app}/>` : tab === 'diem-danh' ? html`<${Attendance} key=${'dd' + focusCls} app=${app}/>` : tab === 'hoc-phi' ? html`<${Fees} app=${app}/>` : html`<${Reports} app=${app}/>`}
+      <p className="mt-8 text-[13px] text-muted">${online ? 'Dữ liệu lưu trên Google Sheets, dùng chung giữa điện thoại và máy tính; bản sao tạm giữ trên máy để xem khi mất mạng.' : (data.sample ? 'Đang dùng dữ liệu mẫu (30 học sinh, tạo theo ngày hôm nay). ' : '') + 'Dữ liệu đang lưu trên trình duyệt này — bấm “Cài đặt kết nối” để dùng Google Sheets.'}</p>
+    </main>
+    ${online ? null : html`<button type="button" className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-2 h-10 px-3 rounded-xl border border-line bg-card text-sm font-medium text-muted shadow-lg hover:text-ink"
+      onClick=${() => ask('Reset dữ liệu mẫu?', 'Toàn bộ dữ liệu hiện tại sẽ được thay bằng bộ dữ liệu mẫu ban đầu.', () => { setData(seed()); notify('Đã nạp lại dữ liệu mẫu.'); })}><${Icon} n="RotateCcw" s=${16}/>Reset dữ liệu mẫu</button>`}
+
+    ${pay ? html`<${PayModal} key=${pay.id || 'new'} app=${app} init=${pay} onClose=${() => setPay(null)}/>` : null}
+    ${modal === 'hs' ? html`<${StudentsModal} app=${app} onClose=${() => setModal('')}/>` : null}
+    ${modal === 'cd' ? html`<${SettingsModal} app=${app} onClose=${() => setModal('')}/>` : null}
+    ${modal === 'kn' ? html`<${ConnModal} app=${app} onClose=${() => setModal('')}/>` : null}
+    ${booting ? html`<div className="fixed inset-0 z-[80] grid place-items-center bg-bg">
+      <div className="pop text-center px-6"><span className="inline-flex text-brand"><${Icon} n="LoaderCircle|Loader2" s=${40} c="animate-spin"/></span>
+        <p className="mt-3 font-semibold">Đang tải dữ liệu từ Google Sheets…</p><p className="text-sm text-muted">Học sinh · Buổi dạy & điểm danh · Thu học phí</p></div></div>` : null}
+    ${conf ? html`<${Modal} title=${conf.title} onClose=${() => setConf(null)}>
+      <p className="text-muted">${conf.text}</p>
+      <div className="mt-5 flex flex-wrap justify-end gap-2"><button type="button" className=${B.sec} onClick=${() => { const f = conf.onCancel; setConf(null); if (f) f(); }}>${conf.cancelText || 'Hủy'}</button>
+        <button type="button" className=${B.pri + (conf.okText ? '' : ' !bg-bad')} onClick=${() => { const f = conf.onOk; setConf(null); f(); }}>${conf.okText || 'Đồng ý'}</button></div>
+    <//>` : null}
+    ${msg != null ? html`<${Modal} title="Copy thủ công" onClose=${() => setMsg(null)}>
+      <p className="text-sm text-muted mb-2">Trình duyệt chặn copy tự động. Bấm vào ô dưới, chọn tất cả (Ctrl/⌘ + A) rồi copy.</p>
+      <textarea readOnly className="w-full h-64 rounded-xl border border-line bg-soft p-3 text-[14px] text-ink" value=${msg} onFocus=${e => e.target.select()}></textarea>
+    <//>` : null}
+    ${toast ? html`<div className="fixed inset-x-0 bottom-16 sm:bottom-6 z-[60] flex justify-center px-4 pointer-events-none"><div key=${toast.k} role="status" className=${'pop w-full max-w-[560px] rounded-xl px-4 py-3 text-sm font-medium shadow-2xl pointer-events-auto ' + toneT[toast.kind]}>${toast.text}</div></div>` : null}
+  </div>`;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+}
+</script>
+</body>
+</html>
