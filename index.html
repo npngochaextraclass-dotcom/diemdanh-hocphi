@@ -143,6 +143,27 @@ function shrinkImage(file, maxSide, cb, onErr) {
   img.src = url;
 }
 
+/* ---------- Thông báo học phí trên trang phụ huynh: GV soạn câu, app điền ngày dự kiến ---------- */
+const NOTICE_DEF = {
+  before: 'Thông báo học phí Khóa {khoa_sau} sẽ bắt đầu từ buổi 6 của khóa này (còn {con_lai} buổi nữa). Hạn đóng là {so_ngay} ngày sau buổi 6, dự kiến {han_dong} (nếu lớp học đúng lịch).',
+  after: 'Lớp đã học đến buổi 6 (ngày {ngay_buoi_6}). Hạn đóng học phí Khóa {khoa_sau}: {han_dong}. Kính mong Quý phụ huynh vui lòng hoàn tất học phí đúng hạn để các con được học tập liên tục. Xin chân thành cảm ơn!'
+};
+const NOTICE_TAGS = [['{lop}', 'Lớp'], ['{khoa}', 'Khóa đang học'], ['{khoa_sau}', 'Khóa cần đóng'], ['{da_hoc}', 'Số buổi đã học'], ['{con_lai}', 'Số buổi nữa tới buổi 6'],
+  ['{ngay_buoi_6}', 'Ngày buổi 6 (thực tế / dự kiến)'], ['{han_dong}', 'Hạn đóng (app tính)'], ['{so_ngay}', 'Số ngày hạn'], ['{hoc_phi}', 'Học phí khóa']];
+// Thay {chỗ_trống} bằng giá trị (in đậm); giữ nguyên chữ GV soạn
+function fillNotice(tpl, v) {
+  return String(tpl || '').split(/(\{[a-z_0-9]+\})/g).map((part, i) => {
+    const m = /^\{([a-z_0-9]+)\}$/.exec(part);
+    return m && v[m[1]] != null ? html`<b key=${i}>${v[m[1]]}</b>` : part;
+  });
+}
+function noticeVars({ cls, course, done, s6, s6plan, fee }) {
+  const due = s6 ? addDays(s6.date, DUE_DAYS) : s6plan ? addDays(s6plan.date, DUE_DAYS) : '';
+  return { lop: cls, khoa: course, khoa_sau: course + 1, da_hoc: done, con_lai: Math.max(0, WARN - done),
+    ngay_buoi_6: s6 ? fmtD(s6.date) : s6plan ? fmtD(s6plan.date) + ' (dự kiến)' : 'chưa xác định',
+    han_dong: due ? fmtD(due) : DUE_DAYS + ' ngày sau buổi 6', so_ngay: DUE_DAYS, hoc_phi: fee ? money(fee) : '' };
+}
+
 /* ---------- Lịch học cố định của lớp ---------- */
 const WEEKDAYS = [[1, 'Thứ 2'], [2, 'Thứ 3'], [3, 'Thứ 4'], [4, 'Thứ 5'], [5, 'Thứ 6'], [6, 'Thứ 7'], [0, 'Chủ nhật']];
 const dayName = d => (WEEKDAYS.find(w => w[0] === Number(d)) || [0, ''])[1];
@@ -179,6 +200,8 @@ function normalize(o) {
       if (st.logo != null) out.logo = /^data:image\//.test(str(st.logo)) ? str(st.logo) : '';
       if (st.theme != null) out.theme = str(st.theme);
       if (st.slogan != null) out.slogan = str(st.slogan);
+      if (st.noticeBefore != null) out.noticeBefore = String(st.noticeBefore);
+      if (st.noticeAfter != null) out.noticeAfter = String(st.noticeAfter);
       if (st.qr != null) out.qr = /^data:image\//.test(str(st.qr)) ? str(st.qr) : '';
       return out;
     })(),
@@ -978,6 +1001,31 @@ function StudentsModal({ app, onClose }) {
   <//>`;
 }
 
+/* ---------- Soạn thông báo học phí (Cài đặt) ---------- */
+function NoticeEditor({ set, editSettings, data }) {
+  const [which, setWhich] = useState('before');
+  const ref = useRef(null);
+  const key = which === 'before' ? 'noticeBefore' : 'noticeAfter';
+  const val = set[key] != null && set[key] !== '' ? set[key] : NOTICE_DEF[which];
+  const put = v => editSettings(st => ({ ...st, [key]: v }));
+  const insert = tag => { const el = ref.current; const a = el ? el.selectionStart : val.length, b = el ? el.selectionEnd : val.length; put(val.slice(0, a) + tag + val.slice(b)); setTimeout(() => { if (el) { el.focus(); el.selectionStart = el.selectionEnd = a + tag.length; } }, 0); };
+  // Xem trước bằng số liệu thật của 1 lớp đang dạy (ngày dự kiến do app tính theo lịch học)
+  const ix = useMemo(() => buildIndex(data), [data]);
+  const hasSc = k => { const x = cleanSchedule((set.schedules || {})[k]); return x && x.rows.length; };
+  const c = CLASSES.find(k => ix.state[k].done > 0 && hasSc(k)) || CLASSES.find(k => ix.state[k].done > 0) || '9', st = ix.state[c], list = sessOf(ix, c, st.course);
+  const s6 = which === 'after' ? (list[WARN - 1] || list[list.length - 1] || { date: today() }) : null;
+  const up = which === 'before' ? predictDates((set.schedules || {})[c], list.length ? list[list.length - 1].date : '', PER - list.length) : [];
+  const v = noticeVars({ cls: c, course: st.course, done: which === 'after' ? Math.max(WARN, list.length) : Math.min(list.length, WARN - 1), s6, s6plan: which === 'before' ? up[WARN - 1 - Math.min(list.length, WARN - 1)] : null, fee: (set.fees || {})[c] });
+  return html`<div className="rounded-xl border border-line p-4 space-y-3">
+    <p className="text-sm"><b>Thông báo học phí trên trang phụ huynh</b> — chị tự soạn câu; các ô trong ngoặc nhọn app tự điền (hạn đóng dự kiến tính theo lịch học).</p>
+    <${Seg3} value=${which} onChange=${setWhich} opts=${[['before', 'Trước buổi 6'], ['after', 'Từ buổi 6 (đến kỳ đóng)']]}/>
+    <textarea ref=${ref} aria-label="Nội dung thông báo" className="w-full min-h-[110px] rounded-xl border border-line bg-card p-3 text-[16px] text-ink" value=${val} onChange=${e => put(e.target.value)}></textarea>
+    <div className="flex flex-wrap gap-1.5">${NOTICE_TAGS.map(([tag, label]) => html`<button type="button" key=${tag} title=${label} onClick=${() => insert(tag)} className="h-8 px-2.5 rounded-lg border border-line bg-soft text-[13px] hover:border-brand"><span className="font-mono">${tag}</span> <span className="text-muted">${label}</span></button>`)}</div>
+    <div className="rounded-xl bg-ambersoft p-3"><p className="text-xs font-semibold text-amber mb-1">Xem trước (Lớp ${c})</p><p className="text-ink whitespace-pre-line">${fillNotice(val, v)}</p></div>
+    <button type="button" className=${B.sm + ' text-muted hover:bg-soft'} onClick=${() => put('')}>Dùng lại câu mẫu</button>
+  </div>`;
+}
+
 /* ---------- Popup cài đặt ---------- */
 function SettingsModal({ app, onClose }) {
   const { data, setData, notify, ask, saveFile, copy, online, pushAll, editSettings, commitSettings } = app;
@@ -1044,6 +1092,7 @@ function SettingsModal({ app, onClose }) {
       <div><span className=${LBL}>Mức học phí gợi ý mỗi khóa (vẫn sửa tự do khi thu)</span>
         <div className="grid grid-cols-2 gap-3">${CLASSES.map(c => html`<div key=${c} className="relative"><span className="absolute left-3 top-2.5 text-sm text-muted">Lớp ${c}</span>
           <input inputMode="numeric" aria-label=${'Học phí lớp ' + c} className=${INP + ' pl-16 pr-8 text-right font-semibold'} value=${fmtNum(set.fees[c])} onChange=${e => upFee(c, e.target.value)}/><span className="absolute right-3 top-2.5 text-muted">₫</span></div>`)}</div></div>
+      <${NoticeEditor} set=${set} editSettings=${editSettings} data=${data}/>
       <div className="rounded-xl border border-line p-4 space-y-4">
         <p className="text-sm"><b>Lịch học từng lớp</b> (phụ huynh xem được; dùng để dự kiến ngày các buổi sắp tới và hạn đóng phí).</p>
         ${CLASSES.map(c => { const sc = cleanSchedule((set.schedules || {})[c]) || { from: '', rows: [] };
@@ -1262,9 +1311,8 @@ function ParentApp({ onTeacher }) {
         </section>
         ${mine.length ? html`<section className=${'rounded-2xl p-5 space-y-3 ' + (s6 ? (late ? 'bg-badsoft text-bad' : 'bg-ambersoft text-amber') : 'bg-soft')}>
           <h2 className="text-lg font-bold flex items-center gap-2"><${Icon} n="Bell" s=${20}/>Học phí Khóa ${course + 1}</h2>
-          ${s6 ? html`<div className="space-y-3"><p className="text-[17px]">Lớp đã học đến buổi 6 (ngày ${fmtD(s6.date)}). <b>Hạn đóng học phí Khóa ${course + 1}: ${fmtD(due)}</b>${late ? ' — đã quá hạn ' + late + ' ngày.' : t === due ? ' (hôm nay).' : ' (còn ' + daysBetween(t, due) + ' ngày).'}</p>
-            <p className="text-ink">Kính mong Quý phụ huynh vui lòng hoàn tất học phí đúng hạn để các con được học tập liên tục. Xin chân thành cảm ơn!</p></div>`
-          : html`<p className="text-ink">Thông báo học phí Khóa ${course + 1} sẽ bắt đầu từ <b>buổi 6</b> của khóa này (còn ${WARN - done} buổi nữa). Hạn đóng là <b>${DUE_DAYS} ngày sau buổi 6</b>${s6plan ? html`<span>, dự kiến <b>${fmtD(addDays(s6plan.date, DUE_DAYS))}</b> (nếu lớp học đúng lịch)</span>` : ''}.</p>`}
+          <p className="text-ink text-[16px] leading-relaxed whitespace-pre-line">${fillNotice(s6 ? (pub.noticeAfter || NOTICE_DEF.after) : (pub.noticeBefore || NOTICE_DEF.before), noticeVars({ cls: cur, course, done, s6, s6plan, fee }))}</p>
+          ${s6 ? html`<p className="text-sm font-semibold">${late ? 'Đã quá hạn ' + late + ' ngày.' : t === due ? 'Hạn đóng là hôm nay.' : 'Còn ' + daysBetween(t, due) + ' ngày đến hạn.'}</p>` : null}
           ${fee || pub.bank || qrOk ? html`<div className="rounded-xl bg-card text-ink p-4 space-y-1 text-[15px]">
             ${qrOk ? html`<div className="pb-2 text-center"><img src=${pub.qr} alt="Mã QR chuyển khoản" className="mx-auto w-full max-w-[260px] rounded-lg border border-line bg-white"/><p className="mt-1 text-[13px] text-muted">Quét mã bằng ứng dụng ngân hàng · nhấn giữ ảnh để lưu</p></div>` : null}
             ${fee ? html`<p>Học phí mỗi khóa (8 buổi): <b>${money(fee)}</b></p>` : null}
