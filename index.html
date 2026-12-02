@@ -631,7 +631,10 @@ function Fees({ app }) {
 function Reports({ app }) {
   const { data, ix, saveFile, openPay, delPay } = app;
   const T = today();
-  const years = Array.from(new Set([Number(T.slice(0, 4)), ...data.payments.map(p => Number(p.date.slice(0, 4)))])).sort((a, b) => b - a);
+  // Năm để chọn nhanh: từ năm sớm nhất có dữ liệu (hoặc năm nay) đến 30 năm sau năm nay, mỗi năm đủ 12 tháng
+  const curY = Number(T.slice(0, 4));
+  const firstY = Math.min(curY, ...data.payments.map(p => Number(p.date.slice(0, 4)) || curY));
+  const years = Array.from({ length: curY + 30 - firstY + 1 }, (_, i) => firstY + i);
   const [year, setYear] = useState(Number(T.slice(0, 4)));
   const [course, setCourse] = useState('all');
   const [cls, setCls] = useState('all');
