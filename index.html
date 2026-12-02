@@ -225,7 +225,7 @@ function buildIndex(data) {
   data.payments.forEach(p => { const k = p.sid + '|' + p.course; const o = pay.get(k) || { total: 0, list: [] }; o.total += p.amount; o.list.push(p); pay.set(k, o); });
   pay.forEach(o => o.list.sort((a, b) => a.date < b.date ? -1 : 1));
   data.sessions.forEach(s => { const k = s.cls + '|' + s.course; if (!sess.has(k)) sess.set(k, []); sess.get(k).push(s); });
-  sess.forEach(a => a.sort((x, y) => x.date < y.date ? -1 : 1));
+  sess.forEach(a => a.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : (x.id < y.id ? -1 : 1)));
   CLASSES.forEach(c => {
     let course = 0;
     data.sessions.forEach(s => { if (s.cls === c && s.course > course) course = s.course; });
@@ -436,15 +436,18 @@ function Attendance({ app }) {
   const roster = data.students.filter(s => s.cls === cls && isActive(s) && (!s.start || s.start <= date)).sort(byName);
   const later = data.students.filter(s => s.cls === cls && isActive(s) && s.start && s.start > date);
   const list = sessOf(ix, cls, course);
-  const existing = list.find(s => s.date === date);
+  // Một ngày có thể dạy 2 buổi (học 3 tiếng): chọn buổi theo mã; 'new' = thêm buổi nữa trong cùng ngày
+  const [sel, setSel] = useState('');
+  const dayList = list.filter(s => s.date === date);
+  const existing = sel === 'new' ? null : (dayList.find(s => s.id === sel) || dayList[0]);
   const [marks, setMarks] = useState({});
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
     const m = {}; roster.forEach(s => { m[s.id] = (existing && existing.att[s.id]) || 'P'; });
     setMarks(m); setDirty(false);
   }, [cls, course, date, existing ? existing.id : '', data.students.length]);
-  const pickCls = c => { setCls(c); setCourse(defCourse(c)); };
-  // Một ngày dạy chỉ là 1 buổi của lớp: nếu ngày đã có buổi (ở khóa nào) thì mở đúng buổi đó, không tạo buổi trùng
+  const pickCls = c => { setCls(c); setCourse(defCourse(c)); setSel(''); };
+  // Nếu ngày đã có buổi (ở khóa nào) thì mở đúng buổi đó; muốn thêm buổi thứ 2 trong ngày thì bấm nút riêng
   const sameDay = data.sessions.find(s => s.cls === cls && s.date === date);
   useEffect(() => { if (sameDay && sameDay.course !== course) setCourse(sameDay.course); }, [cls, date, sameDay ? sameDay.id : '']);
   const maxC = Math.max(ix.state[cls].course + 1, course);
@@ -457,7 +460,7 @@ function Attendance({ app }) {
   const save = () => {
     if (full) { notify('Khóa ' + course + ' đã đủ 8 buổi. Hãy chọn Khóa ' + (course + 1) + ' để điểm danh buổi mới.', 'err'); return; }
     if (!roster.length) { notify('Lớp chưa có học sinh đang học.', 'err'); return; }
-    if (sameDay && !existing) { notify('Ngày ' + fmtD(date) + ' lớp ' + cls + ' đã có buổi ở Khóa ' + sameDay.course + ' — mỗi ngày chỉ tính 1 buổi.', 'err'); return; }
+    if (sameDay && !existing && sel !== 'new') { notify('Ngày ' + fmtD(date) + ' lớp ' + cls + ' đã có buổi ở Khóa ' + sameDay.course + '. Nếu hôm nay dạy 2 buổi, bấm “Thêm buổi nữa trong ngày”.', 'err'); return; }
     const att = { ...marks };
     if (existing) {
       setData(d => ({ ...d, sessions: d.sessions.map(s => s.id === existing.id ? { ...s, att } : s) }));
@@ -468,6 +471,7 @@ function Attendance({ app }) {
     const sess = { id: uid('S'), cls, course, date, att };
     setData(d => ({ ...d, sessions: [...d.sessions, sess] }));
     push({ action: 'upsertSession', session: sess });
+    setSel(sess.id);
     const total = list.length + 1;
     if (total === PER) notify('Hoàn thành Khóa ' + course + ' (8/8 buổi)! Buổi tới hãy chọn Khóa ' + (course + 1) + '. Danh sách nhắc phí đã cập nhật trên Tổng quan.', 'warn');
     else if (total >= WARN) notify('Đã lưu buổi ' + total + '/8 — đã bật cảnh báo nhắc đóng phí Khóa ' + (course + 1) + ' trên Tổng quan.', 'warn');
@@ -475,28 +479,30 @@ function Attendance({ app }) {
     setDirty(false);
   };
   const del = () => ask('Xóa buổi điểm danh ' + fmtD(date) + '?', 'Buổi ' + pos + '/8 của Lớp ' + cls + ' – Khóa ' + course + ' sẽ bị xóa, tiến độ khóa giảm 1 buổi.', () => {
-    setData(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== existing.id) })); push({ action: 'deleteSession', id: existing.id }); notify('Đã xóa buổi điểm danh.');
+    setData(d => ({ ...d, sessions: d.sessions.filter(s => s.id !== existing.id) })); push({ action: 'deleteSession', id: existing.id }); setSel(''); notify('Đã xóa buổi điểm danh.');
   });
   return html`<div className="space-y-5">
     <section className=${CARD + ' p-4 sm:p-5 grid gap-4 md:grid-cols-[auto_1fr_1fr] md:items-end'}>
       <div><span className=${LBL}>Lớp</span><${Seg3} value=${cls} onChange=${pickCls} opts=${CLASSES.map(c => [c, 'Lớp ' + c])}/></div>
       <div><label className=${LBL} htmlFor="dd-course">Khóa đang dạy</label>
-        <select id="dd-course" className=${INP} value=${course} onChange=${e => setCourse(Number(e.target.value))}>
+        <select id="dd-course" className=${INP} value=${course} onChange=${e => { setCourse(Number(e.target.value)); setSel(''); }}>
           ${Array.from({ length: maxC }, (_, i) => i + 1).map(n => { const k = sessOf(ix, cls, n).length; return html`<option key=${n} value=${n}>Khóa ${n} — ${k}/8 buổi${k >= PER ? ' (đã xong)' : ''}</option>`; })}
         </select></div>
       <div><label className=${LBL} htmlFor="dd-date">Ngày dạy</label>
-        <input id="dd-date" type="date" className=${INP} value=${date} onChange=${e => e.target.value && setDate(e.target.value)}/></div>
+        <input id="dd-date" type="date" className=${INP} value=${date} onChange=${e => { if (e.target.value) { setDate(e.target.value); setSel(''); } }}/></div>
     </section>
 
     <section className=${CARD + ' p-4 sm:p-5'}>
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
         <h2 className="text-lg font-semibold">Lớp ${cls} · Khóa ${course} — Lớp đã dạy ${list.length}/8 buổi</h2>
         <span className=${'text-sm font-semibold ' + (full ? 'text-bad' : existing ? 'text-brand' : 'text-muted')}>
-          ${full ? 'Khóa đã đủ 8 buổi' : existing ? 'Đang sửa buổi ' + pos + '/8 (' + fmtD(date) + ')' : 'Buổi mới — sẽ là buổi ' + pos + '/8'}</span>
+          ${full ? 'Khóa đã đủ 8 buổi' : existing ? 'Đang sửa buổi ' + pos + '/8 (' + fmtD(date) + ')' : (sel === 'new' ? 'Buổi thứ 2 trong ngày — sẽ là buổi ' : 'Buổi mới — sẽ là buổi ') + pos + '/8'}</span>
       </div>
       <${Seg} done=${list.length}/>
-      ${list.length ? html`<div className="mt-3 flex flex-wrap gap-2">${list.map((s, i) => html`<button type="button" key=${s.id} onClick=${() => setDate(s.date)}
-        className=${'h-9 px-3 rounded-lg text-sm border ' + (s.date === date ? 'border-brand bg-brandsoft text-brand font-semibold' : 'border-line text-muted hover:text-ink')}>B${i + 1} · ${fmtD(s.date).slice(0, 5)}</button>`)}</div>` : null}
+      ${list.length ? html`<div className="mt-3 flex flex-wrap gap-2">${list.map((s, i) => html`<button type="button" key=${s.id} onClick=${() => { setDate(s.date); setSel(s.id); }}
+        className=${'h-9 px-3 rounded-lg text-sm border ' + (existing && s.id === existing.id ? 'border-brand bg-brandsoft text-brand font-semibold' : 'border-line text-muted hover:text-ink')}>B${i + 1} · ${fmtD(s.date).slice(0, 5)}</button>`)}</div>` : null}
+      ${existing && list.length < PER ? html`<button type="button" className=${B.sm + ' mt-3 border border-line hover:bg-soft'} onClick=${() => setSel('new')}><${Icon} n="Plus" s=${16}/>Thêm buổi nữa trong ngày ${fmtD(date).slice(0, 5)} (dạy 2 buổi)</button>` : null}
+      ${sel === 'new' ? html`<button type="button" className=${B.sm + ' mt-3 ml-2 text-muted hover:bg-soft'} onClick=${() => setSel('')}>Hủy thêm buổi</button>` : null}
       <p className="mt-3 text-[13px] text-muted">Tiến độ tính theo số buổi lớp đã lưu điểm danh: ngày nghỉ không lưu thì không tính buổi. Học sinh vắng chỉ ghi chuyên cần, vẫn theo tiến độ chung của lớp.</p>
       ${st.course === course && st.done >= WARN ? html`<p className="mt-3 rounded-xl bg-ambersoft text-amber px-3 py-2 text-sm font-medium flex gap-2 items-start"><${Icon} n="Bell" s=${18}/>Lớp đã qua mốc 6/8 buổi — nhắc phụ huynh đóng phí Khóa ${course + 1}.</p>` : null}
     </section>
@@ -757,27 +763,40 @@ function PayModal({ app, init, onClose }) {
 
 /* ---------- Popup học sinh ---------- */
 function StudentsModal({ app, onClose }) {
-  const { data, setData, notify, push } = app;
+  const { data, setData, notify, push, ask } = app;
   const blank = { id: '', name: '', cls: '6', phone: '', start: today(), status: 'Đang học' };
-  const [f, setF] = useState('6');
+  const [view, setView] = useState('dang-hoc');           // 'dang-hoc' | 'da-nghi'
+  const [f, setF] = useState('all');
   const [form, setForm] = useState(blank);
-  const list = data.students.filter(s => f === 'all' || s.cls === f).sort((a, b) => a.cls.localeCompare(b.cls) || byName(a, b));
+  const byCls = s => f === 'all' || s.cls === f;
+  const sortS = (a, b) => a.cls.localeCompare(b.cls) || byName(a, b);
+  const activeAll = data.students.filter(isActive), leftAll = data.students.filter(s => !isActive(s));
+  const list = (view === 'dang-hoc' ? activeAll : leftAll).filter(byCls).sort(sortS);
+  // Thông tin lưu trữ cho học sinh đã nghỉ: buổi học cuối, số tiền và các khóa đã đóng
+  const lastDay = {}; data.sessions.forEach(x => Object.keys(x.att || {}).forEach(id => { if (x.att[id] === 'P' && (!lastDay[id] || x.date > lastDay[id])) lastDay[id] = x.date; }));
+  const paid = {}; data.payments.forEach(p => { const o = paid[p.sid] || (paid[p.sid] = { sum: 0, ks: new Set() }); o.sum += p.amount; o.ks.add(p.course); });
   const up = (k, v) => setForm(x => ({ ...x, [k]: v }));
+  const save = st => { setData(d => ({ ...d, students: d.students.map(s => s.id === st.id ? st : s) })); push({ action: 'upsertStudent', student: st }); };
+  const setStatus = (s, status) => ask(status === 'Đang học' ? 'Cho ' + s.name + ' học lại?' : 'Chuyển ' + s.name + ' sang mục Đã nghỉ?',
+    status === 'Đang học' ? 'Em sẽ trở lại danh sách điểm danh và nhắc phí của Lớp ' + s.cls + '.' : 'Em không còn trong điểm danh và nhắc phí. Điểm danh cũ và tiền đã đóng vẫn giữ trong báo cáo tài chính.',
+    () => { save({ ...s, status }); notify(status === 'Đang học' ? 'Đã cho ' + s.name + ' học lại.' : 'Đã chuyển ' + s.name + ' sang mục Đã nghỉ.'); }, { okText: status === 'Đang học' ? 'Cho học lại' : 'Chuyển sang Đã nghỉ' });
   const submit = e => {
     e.preventDefault();
     const name = form.name.trim(); if (!name) return notify('Nhập họ tên học sinh.', 'err');
-    if (form.id) { const st = { ...form, name, phone: form.phone.trim() }; setData(d => ({ ...d, students: d.students.map(s => s.id === form.id ? st : s) })); push({ action: 'upsertStudent', student: st }); notify('Đã cập nhật ' + name + '.'); }
+    if (form.id) { save({ ...form, name, phone: form.phone.trim() }); notify('Đã cập nhật ' + name + '.'); setView(isActive(form) ? 'dang-hoc' : 'da-nghi'); }
     else {
-      const nums = data.students.filter(s => s.cls === form.cls).map(s => Number(s.id.slice(-2)) || 0);
-      const id = 'HS' + form.cls + pad(Math.max(0, ...nums) + 1);
+      const nums = data.students.map(s => Number((/^HS(\d+)$/.exec(s.id) || [])[1]) || 0);
+      const id = 'HS' + String(Math.max(0, ...nums) + 1).padStart(3, '0');
       const st = { ...form, id, name, phone: form.phone.trim() };
       setData(d => ({ ...d, students: [...d.students, st] }));
       push({ action: 'upsertStudent', student: st });
-      notify('Đã thêm ' + name + ' (' + id + ').');
+      notify('Đã thêm ' + name + ' (' + id + ').'); setView('dang-hoc');
     }
-    setForm({ ...blank, cls: form.cls }); setF(form.cls);
+    setForm({ ...blank, cls: form.cls });
   };
-  return html`<${Modal} title="Danh sách học sinh" onClose=${onClose} wide=${true}>
+  const tabBtn = (id, label, n) => html`<button type="button" onClick=${() => setView(id)} aria-pressed=${view === id}
+    className=${'h-11 px-4 rounded-xl font-semibold border ' + (view === id ? 'border-brand bg-brand text-onbrand' : 'border-line text-muted hover:text-ink')}>${label} <span className="opacity-80">(${n})</span></button>`;
+  return html`<${Modal} title="Học sinh" onClose=${onClose} wide=${true}>
     <form onSubmit=${submit} className="rounded-xl bg-soft p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.5fr_80px_1fr] lg:items-end">
       <div><label className=${LBL} htmlFor="st-name">${form.id ? 'Sửa ' + form.id : 'Họ tên học sinh mới'}</label><input id="st-name" className=${INP} value=${form.name} onChange=${e => up('name', e.target.value)} placeholder="Nguyễn Văn A"/></div>
       <div><label className=${LBL} htmlFor="st-cls">Lớp</label><select id="st-cls" className=${INP} value=${form.cls} onChange=${e => up('cls', e.target.value)}>${CLASSES.map(c => html`<option key=${c} value=${c}>${c}</option>`)}</select></div>
@@ -786,17 +805,31 @@ function StudentsModal({ app, onClose }) {
       <div><label className=${LBL} htmlFor="st-status">Trạng thái</label><select id="st-status" className=${INP} value=${form.status} onChange=${e => up('status', e.target.value)}><option>Đang học</option><option>Bảo lưu</option><option>Nghỉ học</option></select></div>
       <div className="flex gap-2">${form.id ? html`<button type="button" className=${B.sec} onClick=${() => setForm(blank)}>Hủy</button>` : null}<button type="submit" className=${B.pri}><${Icon} n=${form.id ? 'Save' : 'UserPlus'}/>${form.id ? 'Lưu' : 'Thêm'}</button></div>
     </form>
-    <div className="mt-4 mb-2"><${Seg3} value=${f} onChange=${setF} opts=${[['all', 'Tất cả'], ...CLASSES.map(c => [c, 'Lớp ' + c])]}/></div>
-    <div className="scroll"><table className="stack w-full text-sm">
-      <thead><tr><th className=${TH}>Mã HS</th><th className=${TH}>Họ tên</th><th className=${TH}>Lớp</th><th className=${TH}>SĐT phụ huynh</th><th className=${TH}>Bắt đầu học</th><th className=${TH}>Trạng thái</th><th className=${TH}></th></tr></thead>
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      ${tabBtn('dang-hoc', 'Đang học', activeAll.length)}${tabBtn('da-nghi', 'Đã nghỉ / Bảo lưu', leftAll.length)}
+      <span className="ml-auto"><${Seg3} value=${f} onChange=${setF} opts=${[['all', 'Tất cả'], ...CLASSES.map(c => [c, 'Lớp ' + c])]}/></span>
+    </div>
+    ${view === 'da-nghi' ? html`<p className="mt-3 text-[13px] text-muted">Học sinh đã nghỉ không có trong điểm danh và nhắc phí, nhưng tiền đã đóng vẫn tính trong Báo cáo tài chính.</p>` : null}
+    <div className="scroll mt-3">${list.length ? (view === 'dang-hoc' ? html`<table className="stack w-full text-sm">
+      <thead><tr><th className=${TH}>Mã HS</th><th className=${TH}>Họ tên</th><th className=${TH}>Lớp</th><th className=${TH}>SĐT phụ huynh</th><th className=${TH}>Bắt đầu học</th><th className=${TH}></th></tr></thead>
       <tbody>${list.map(s => html`<tr key=${s.id}>
         <td className=${TD + ' nowrap text-muted'}>${s.id}</td><td className=${TD + ' font-semibold'}>${s.name}</td><td className=${TD}>${s.cls}</td>
-        <td className=${TD + ' nowrap'}>${s.phone}</td>
+        <td className=${TD + ' nowrap'}>${s.phone || html`<span className="text-muted">—</span>`}</td>
         <td className=${TD + ' nowrap'}>${s.start ? fmtD(s.start) : html`<span className="text-muted">—</span>`}</td>
-        <td className=${TD}><span className=${'rounded-full px-2.5 py-0.5 text-xs font-semibold nowrap ' + (isActive(s) ? 'bg-oksoft text-ok' : 'bg-soft text-muted')}>${s.status}</span></td>
-        <td className=${TD}><button type="button" className=${B.icon} aria-label=${'Sửa ' + s.name} onClick=${() => setForm({ start: '', ...s })}><${Icon} n="Pencil" s=${16}/></button></td>
-      </tr>`)}</tbody></table></div>
-    <p className="mt-3 text-[13px] text-muted">Học sinh nghỉ/bảo lưu không xuất hiện trong điểm danh và danh sách nhắc phí, nhưng giao dịch cũ vẫn giữ trong báo cáo. Học sinh chỉ hiện trong điểm danh từ ngày bắt đầu học trở đi.</p>
+        <td className=${TD}><div className="flex gap-1">
+          <button type="button" className=${B.icon} aria-label=${'Sửa ' + s.name} title="Sửa" onClick=${() => setForm({ start: '', ...s })}><${Icon} n="Pencil" s=${16}/></button>
+          <button type="button" className=${B.sm + ' border border-line text-muted hover:text-bad'} onClick=${() => setStatus(s, 'Nghỉ học')}><${Icon} n="UserMinus" s=${15}/>Cho nghỉ</button></div></td>
+      </tr>`)}</tbody></table>` : html`<table className="stack w-full text-sm">
+      <thead><tr><th className=${TH}>Mã HS</th><th className=${TH}>Họ tên</th><th className=${TH}>Lớp</th><th className=${TH}>Trạng thái</th><th className=${TH}>Học từ – buổi cuối</th><th className=${TH + ' text-right'}>Đã đóng</th><th className=${TH}></th></tr></thead>
+      <tbody>${list.map(s => { const o = paid[s.id]; return html`<tr key=${s.id}>
+        <td className=${TD + ' nowrap text-muted'}>${s.id}</td><td className=${TD + ' font-semibold'}>${s.name}</td><td className=${TD}>${s.cls}</td>
+        <td className=${TD}><span className="rounded-full px-2.5 py-0.5 text-xs font-semibold nowrap bg-soft text-muted">${s.status}</span></td>
+        <td className=${TD + ' nowrap'}>${s.start ? fmtD(s.start) : '—'} – ${lastDay[s.id] ? fmtD(lastDay[s.id]) : '—'}</td>
+        <td className=${TD + ' num'}><div className="font-semibold">${o ? money(o.sum) : '0 ₫'}</div><div className="text-xs text-muted">${o ? 'Khóa ' + [...o.ks].sort((a, b) => a - b).join(', ') : 'chưa đóng'}</div></td>
+        <td className=${TD}><div className="flex gap-1">
+          <button type="button" className=${B.icon} aria-label=${'Sửa ' + s.name} title="Sửa" onClick=${() => setForm({ start: '', ...s })}><${Icon} n="Pencil" s=${16}/></button>
+          <button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${() => setStatus(s, 'Đang học')}><${Icon} n="RotateCcw" s=${15}/>Cho học lại</button></div></td>
+      </tr>`; })}</tbody></table>`) : html`<${Empty} text=${view === 'dang-hoc' ? 'Chưa có học sinh đang học.' : 'Chưa có học sinh nghỉ.'}/>`}</div>
   <//>`;
 }
 
@@ -815,7 +848,7 @@ function SettingsModal({ app, onClose }) {
       const d = JSON.parse(t);
       if (!d || !Array.isArray(d.students) || !Array.isArray(d.sessions) || !Array.isArray(d.payments)) throw new Error('bad');
       ask('Khôi phục từ file sao lưu?', 'Dữ liệu hiện tại' + (online ? ' TRÊN GOOGLE SHEETS' : '') + ' sẽ được thay bằng file "' + file.name + '" (' + d.students.length + ' HS, ' + d.payments.length + ' giao dịch).', () => {
-        const nd = { ...normalize(d), sample: false, settings: { ...defSettings(), ...(d.settings || {}) } };
+        const nd = { ...normalize(d), sample: false, settings: d.settings ? mergeSettings(defSettings(), d.settings) : data.settings };
         setData(nd); if (online) pushAll(nd); notify('Đã khôi phục dữ liệu.');
       });
     }).catch(() => notify('File không đúng định dạng sao lưu.', 'err'));
