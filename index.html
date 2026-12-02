@@ -232,7 +232,16 @@ function buildIndex(data) {
     state[c] = { course: course || 1, done: course ? (sess.get(c + '|' + course) || []).length : 0 };
   });
   data.payments.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(p => { lastAmt[p.sid] = p.amount; });
-  return { pay, sess, state, lastAmt, stu };
+  // Khóa đầu tiên của mỗi học sinh = khóa của buổi học đầu tiên từ ngày bắt đầu học trở đi
+  const first = {};
+  data.students.forEach(s => {
+    const st = state[s.cls] || { course: 1, done: 0 };
+    if (!s.start) { first[s.id] = 1; return; }
+    let fc = 0;
+    for (let n = 1; n <= st.course && !fc; n++) { const a = sess.get(s.cls + '|' + n) || []; if (a.length && a[a.length - 1].date >= s.start) fc = n; }
+    first[s.id] = fc || (st.done >= PER ? st.course + 1 : st.course);
+  });
+  return { pay, sess, state, lastAmt, stu, first };
 }
 const sessOf = (ix, c, n) => ix.sess.get(c + '|' + n) || [];
 const paidOf = (ix, sid, n) => ix.pay.get(sid + '|' + n);
@@ -255,7 +264,7 @@ function debts(data, ix) {
   CLASSES.forEach(c => {
     const st = ix.state[c];
     if (!st.done) return;
-    data.students.filter(s => s.cls === c && isActive(s) && !paidOf(ix, s.id, st.course)).forEach(s => rows.push({ s, course: st.course, done: st.done }));
+    data.students.filter(s => s.cls === c && isActive(s) && (ix.first[s.id] || 1) <= st.course && !paidOf(ix, s.id, st.course)).forEach(s => rows.push({ s, course: st.course, done: st.done }));
   });
   return rows;
 }
@@ -549,7 +558,8 @@ function Fees({ app }) {
   const [q, setQ] = useState('');
   const pickCls = c => { setCls(c); setCourse(ix.state[c === 'all' ? '6' : c].course); };
   const inCls = s => cls === 'all' || s.cls === cls;
-  const rows = data.students.filter(s => inCls(s) && (isActive(s) || paidOf(ix, s.id, course)))
+  // Chỉ hiện học sinh từ khóa em bắt đầu học trở đi (khóa trước đó không tính sĩ số, không báo chưa đóng)
+  const rows = data.students.filter(s => inCls(s) && ((isActive(s) && (ix.first[s.id] || 1) <= course) || paidOf(ix, s.id, course)))
     .map(s => ({ s, p: paidOf(ix, s.id, course), done: sessOf(ix, s.cls, course).length }))
     .sort((a, b) => a.s.cls.localeCompare(b.s.cls) || byName(a.s, b.s));
   const paidN = rows.filter(r => r.p).length, unN = rows.length - paidN;
