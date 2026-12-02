@@ -725,7 +725,8 @@ function Reports({ app }) {
 
 /* ---------- Popup thu phí ---------- */
 function PayModal({ app, init, onClose }) {
-  const { data, ix, savePay, notify } = app;
+  const { data, ix, savePay, removePay, delPay, notify, ask } = app;
+  const busy = useRef(false);
   const edit = !!init.id;
   const s0 = init.sid ? ix.stu[init.sid] : null;
   const [cls, setCls] = useState((s0 && s0.cls) || init.cls || '6');
@@ -756,9 +757,19 @@ function PayModal({ app, init, onClose }) {
     if (!course || Number(course) < 1) return notify('Chọn khóa cần đóng.', 'err');
     if (!date) return notify('Chọn ngày thực thu.', 'err');
     if (!amount) return notify('Nhập số tiền đóng.', 'err');
-    savePay({ id: init.id || uid('GD'), sid, course: Number(course), date, amount, method, note: note.trim() });
-    notify((edit ? 'Đã cập nhật giao dịch: ' : 'Đã thu ') + money(amount) + ' — ' + ix.stu[sid].name + ', Khóa ' + course + '.');
-    onClose();
+    if (busy.current) return;
+    const p = { id: init.id || uid('GD'), sid, course: Number(course), date, amount, method, note: note.trim() };
+    const old = edit ? data.payments.find(x => x.id === init.id) : null;
+    const doSave = () => {
+      busy.current = true;
+      savePay(p); onClose();
+      notify((edit ? 'Đã cập nhật giao dịch: ' : 'Đã thu ') + money(amount) + ' — ' + ix.stu[sid].name + ', Khóa ' + course + '.', 'ok',
+        { label: 'Hoàn tác', fn: () => { if (old) savePay(old); else removePay(p); notify(old ? 'Đã trả lại giao dịch như cũ.' : 'Đã hủy giao dịch vừa lưu.'); } });
+    };
+    // Chặn lưu trùng: cùng học sinh, cùng khóa, cùng ngày, cùng số tiền
+    const dup = !edit && data.payments.find(x => x.sid === sid && x.course === p.course && x.date === date && x.amount === amount);
+    if (dup) return ask('Giao dịch này đã có rồi', ix.stu[sid].name + ' đã có khoản ' + money(amount) + ' cho Khóa ' + course + ' ngày ' + fmtD(date) + '. Lưu thêm sẽ thành 2 khoản giống hệt nhau.', doSave, { okText: 'Vẫn lưu thêm', cancelText: 'Không lưu' });
+    doSave();
   };
   return html`<${Modal} title=${edit ? 'Sửa giao dịch thu phí' : 'Thu học phí'} onClose=${onClose}>
     <form className="space-y-4" onSubmit=${submit}>
@@ -787,7 +798,7 @@ function PayModal({ app, init, onClose }) {
       </div>
       <div><span className=${LBL}>Hình thức</span><${Seg3} value=${method} onChange=${setMethod} opts=${[['Chuyển khoản', 'Chuyển khoản'], ['Tiền mặt', 'Tiền mặt']]}/></div>
       <div><label className=${LBL} htmlFor="pm-note">Ghi chú</label><input id="pm-note" className=${INP} value=${note} onChange=${e => setNote(e.target.value)} placeholder="VD: Giảm anh chị em, đóng đợt 1…"/></div>
-      <div className="flex justify-end gap-2 pt-2"><button type="button" className=${B.sec} onClick=${onClose}>Hủy</button><button type="submit" className=${B.pri}><${Icon} n="Check"/>${edit ? 'Lưu thay đổi' : 'Lưu phiếu thu'}</button></div>
+      <div className="flex flex-wrap justify-end gap-2 pt-2">${edit ? html`<button type="button" className=${B.sec + ' text-bad mr-auto'} onClick=${() => { const p = data.payments.find(x => x.id === init.id) || init; onClose(); delPay(p); }}><${Icon} n="Trash2" s=${16}/>Xóa giao dịch</button>` : null}<button type="button" className=${B.sec} onClick=${onClose}>Hủy</button><button type="submit" className=${B.pri}><${Icon} n="Check"/>${edit ? 'Lưu thay đổi' : 'Lưu phiếu thu'}</button></div>
     </form>
   <//>`;
 }
@@ -981,7 +992,7 @@ function App() {
   const setDirty = useRef(false), setTm = useRef(0);
   const [pendingN, setPendingN] = useState(q.current.length);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} }, [data]);
-  const notify = (text, kind) => { clearTimeout(tm.current); setToast({ text, kind: kind || 'ok', k: Date.now() }); tm.current = setTimeout(() => setToast(null), kind === 'err' ? 5000 : 3800); };
+  const notify = (text, kind, action) => { clearTimeout(tm.current); setToast({ text, kind: kind || 'ok', action, k: Date.now() }); tm.current = setTimeout(() => setToast(null), action ? 9000 : kind === 'err' ? 5000 : 3800); };
   const ask = (title, text, onOk, opt) => setConf({ title, text, onOk, ...(opt || {}) });
 
   /* --- Đồng bộ: hàng đợi gửi lần lượt, giữ lại khi mất mạng --- */
@@ -1072,8 +1083,11 @@ function App() {
       .catch(e => { if (e && e.code === 'declined') notify('Đã hủy lưu file.', 'err'); else setMsg(fallback || text); });
   };
   const savePay = p => { setData(d => ({ ...d, payments: d.payments.some(x => x.id === p.id) ? d.payments.map(x => x.id === p.id ? p : x) : [...d.payments, p] })); push({ action: 'upsertPayment', payment: payRow(p) }); };
-  const delPay = p => { const s = ix.stu[p.sid]; ask('Xóa giao dịch này?', (s ? s.name : p.sid) + ' · Khóa ' + p.course + ' · ' + money(p.amount) + ' · ' + fmtD(p.date), () => { setData(d => ({ ...d, payments: d.payments.filter(x => x.id !== p.id) })); push({ action: 'deletePayment', id: p.id }); notify('Đã xóa giao dịch.'); }); };
-  const app = { data, ix, setData, notify, ask, copy, saveFile, savePay, delPay, go, focusCls, push, pushAll, editSettings, commitSettings, online, conn, connect, disconnect, sync, pendingN, openPay: init => setPay(init || {}) };
+  const removePay = p => { setData(d => ({ ...d, payments: d.payments.filter(x => x.id !== p.id) })); push({ action: 'deletePayment', id: p.id }); };
+  const delPay = p => { const s = ix.stu[p.sid]; ask('Xóa giao dịch này?', (s ? s.name : p.sid) + ' · Khóa ' + p.course + ' · ' + money(p.amount) + ' · ' + fmtD(p.date), () => {
+    removePay(p); notify('Đã xóa giao dịch ' + money(p.amount) + '.', 'ok', { label: 'Hoàn tác', fn: () => { savePay(p); notify('Đã khôi phục giao dịch.'); } });
+  }, { okText: 'Xóa giao dịch', danger: true }); };
+  const app = { data, ix, setData, notify, ask, copy, saveFile, savePay, delPay, go, focusCls, push, pushAll, editSettings, commitSettings, removePay, online, conn, connect, disconnect, sync, pendingN, openPay: init => setPay(init || {}) };
   const toneT = { ok: 'bg-ink text-bg', warn: 'bg-amber text-onbrand', err: 'bg-bad text-onbrand' };
   const hh = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
   const syncTxt = !online ? 'Lưu trên máy này' : sync.st === 'loading' ? 'Đang tải từ Google Sheets…' : sync.st === 'saving' ? 'Đang lưu lên Google Sheets…'
@@ -1132,7 +1146,7 @@ function App() {
       <p className="text-sm text-muted mb-2">Trình duyệt chặn copy tự động. Bấm vào ô dưới, chọn tất cả (Ctrl/⌘ + A) rồi copy.</p>
       <textarea readOnly className="w-full h-64 rounded-xl border border-line bg-soft p-3 text-[14px] text-ink" value=${msg} onFocus=${e => e.target.select()}></textarea>
     <//>` : null}
-    ${toast ? html`<div className="fixed inset-x-0 bottom-16 sm:bottom-6 z-[60] flex justify-center px-4 pointer-events-none"><div key=${toast.k} role="status" className=${'pop w-full max-w-[560px] rounded-xl px-4 py-3 text-sm font-medium shadow-2xl pointer-events-auto ' + toneT[toast.kind]}>${toast.text}</div></div>` : null}
+    ${toast ? html`<div className="fixed inset-x-0 bottom-16 sm:bottom-6 z-[60] flex justify-center px-4 pointer-events-none"><div key=${toast.k} role="status" className=${'pop w-full max-w-[560px] rounded-xl px-4 py-3 text-sm font-medium shadow-2xl pointer-events-auto flex items-center gap-3 ' + toneT[toast.kind]}><span className="flex-1">${toast.text}</span>${toast.action ? html`<button type="button" className="shrink-0 h-9 px-3 rounded-lg border border-current font-semibold hover:opacity-80" onClick=${() => { const f = toast.action.fn; setToast(null); f(); }}>${toast.action.label}</button>` : null}</div></div>` : null}
   </div>`;
 }
 
