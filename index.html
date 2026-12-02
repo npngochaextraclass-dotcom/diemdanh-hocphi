@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Điểm danh & Học phí</title>
+<title>Ms. Ngoc Ha Extra Class – Điểm danh &amp; Học phí</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -118,6 +118,11 @@ function applyTheme(name) {
 }
 try { applyTheme(localStorage.getItem('ttdt-theme') || 'xanh'); } catch (e) {}
 const isImg = v => typeof v === 'string' && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(v);
+// Tên tab trình duyệt + biểu tượng tab (dùng logo nếu có)
+function setPageTitle(title, logo) {
+  document.title = title;
+  if (isImg(logo)) { let l = document.querySelector('link[rel="icon"]'); if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); } l.href = logo; }
+}
 function LogoBox({ src, size = 52 }) {
   return isImg(src)
     ? html`<span className="logo" style=${{ width: size, height: size }}><img src=${src} alt="Logo"/></span>`
@@ -1216,6 +1221,7 @@ function ParentApp({ onTeacher }) {
   const due = s6 ? addDays(s6.date, DUE_DAYS) : '';
   const t = today(), late = due && t > due ? daysBetween(due, t) : 0;
   useEffect(() => { if (pub && pub.theme) applyTheme(pub.theme); }, [pub && pub.theme]);
+  useEffect(() => { setPageTitle(((pub && pub.center) || brand.center || 'Ms. Ngoc Ha Extra Class') + ' – Lịch học & Học phí', (pub && pub.logo) || brand.logo); }, [pub, brand.center, brand.logo]);
   const fee = pub ? Number(pub.fee) || 0 : 0;
   const sched = pub ? cleanSchedule(pub.schedule) : null;
   const upcoming = predictDates(sched, mine.length ? mine[mine.length - 1].date : '', PER - done);
@@ -1284,7 +1290,6 @@ function ParentApp({ onTeacher }) {
 function Root() {
   // Máy phụ huynh đã nhập mã lớp trước đó (và không phải máy giáo viên) → mở thẳng trang phụ huynh
   const [mode, setMode] = useState(() => { if (PARENT) return 'parent'; try { const c = loadConn(); if (isOnline(c) && !c.key && localStorage.getItem(PH_KEY)) return 'parent'; } catch (e) {} return 'app'; });
-  useEffect(() => { document.title = mode === 'parent' ? 'Lịch học & học phí' : 'Điểm danh & Học phí'; }, [mode]);
   return mode === 'parent' ? html`<${ParentApp} onTeacher=${() => setMode('app')}/>` : html`<${App} onParent=${() => setMode('parent')}/>`;
 }
 
@@ -1307,6 +1312,7 @@ function App({ onParent }) {
   const [booting, setBooting] = useState(online && !!conn.key);
   const [locked, setLocked] = useState(() => isOnline(loadConn()) && !loadConn().key);   // chưa có mật khẩu → màn hình chào
   const brand = useBrand(locked);
+  useEffect(() => { if (brand.logo && !data.settings.logo) setPageTitle(document.title, brand.logo); }, [brand.logo]);
   const dl = useRef(null), tm = useRef(0), connRef = useRef(conn), q = useRef(loadPending()), flushP = useRef(null);
   connRef.current = conn;
   const dataRef = useRef(data); dataRef.current = data;
@@ -1353,6 +1359,7 @@ function App({ onParent }) {
   const imgDirty = useRef({});
   const editSettings = (fn, img) => { setData(d => ({ ...d, settings: fn(d.settings) })); setDirty.current = true; if (img) imgDirty.current[img === true ? 'qr' : img] = true; clearTimeout(setTm.current); setTm.current = setTimeout(commitSettings, 900); };
   useEffect(() => { applyTheme(data.settings.theme); }, [data.settings.theme]);
+  useEffect(() => { setPageTitle((data.settings.center || 'Ms. Ngoc Ha Extra Class') + ' – Điểm danh & Học phí', data.settings.logo); }, [data.settings.center, data.settings.logo]);
   const seedSettings = n => { if (!n.settings) push({ action: 'saveSettings', settings: dataRef.current.settings }); };
   const refresh = (silent) => {
     setSync(x => ({ ...x, st: 'loading' }));
