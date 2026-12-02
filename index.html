@@ -97,7 +97,7 @@ function parseAtt(a) {
   if (a && typeof a === 'object') return a;
   const o = {}; String(a || '').split(/[,;]/).forEach(x => { const [k, v] = x.split('=').map(t => (t || '').trim()); if (k && v) o[k] = v; }); return o;
 }
-function mergeSettings(local, remote) { return remote ? { ...local, ...remote, fees: { ...local.fees, ...(remote.fees || {}) } } : local; }
+function mergeSettings(local, remote) { return remote ? { ...local, ...remote, fees: { ...local.fees, ...(remote.fees || {}) }, codes: { ...(local.codes || {}), ...(remote.codes || {}) } } : local; }
 function normalize(o) {
   const str = v => v == null ? '' : String(v).trim();
   const day = v => { const t = str(v); if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10); const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t); if (m) return m[3] + '-' + pad(m[2]) + '-' + pad(m[1]); const d = new Date(t); return t && !isNaN(d) ? ymd(d) : ''; };
@@ -108,6 +108,8 @@ function normalize(o) {
       const st = o.settings || {}; if (!Object.keys(st).length) return null;
       const out = {}; if (st.center != null) out.center = str(st.center); if (st.bank != null) out.bank = str(st.bank);
       if (st.fees) { out.fees = {}; Object.keys(st.fees).forEach(c => { out.fees[c] = Number(String(st.fees[c]).replace(/\D/g, '')) || 0; }); }
+      if (st.codes) { out.codes = {}; Object.keys(st.codes).forEach(c => { out.codes[c] = str(st.codes[c]).toUpperCase(); }); }
+      if (st.qr != null) out.qr = /^data:image\//.test(str(st.qr)) ? str(st.qr) : '';
       return out;
     })(),
     payments: (o.payments || []).filter(r => str(r.id) && day(r.date)).map(r => ({ id: str(r.id), sid: str(r.sid), course: Number(r.course) || 1, date: day(r.date), amount: Number(String(r.amount).replace(/\D/g, '')) || 0, method: str(r.method) || 'Chuyển khoản', note: str(r.note) }))
@@ -151,7 +153,7 @@ const NAMES = {
 /* Lịch học 2 buổi/tuần; tổng số buổi đã dạy quyết định đang ở khóa nào:
    Lớp 6: 14 buổi (Khóa 2 – 6/8), Lớp 7: 15 (Khóa 2 – 7/8), Lớp 8: 11 (Khóa 2 – 3/8), Lớp 9: 16 (Khóa 2 – xong 8/8) */
 const PLAN = { '6': { days: [1, 4], total: 14 }, '7': { days: [2, 5], total: 15 }, '8': { days: [3, 6], total: 11 }, '9': { days: [2, 6], total: 16 } };
-const defSettings = () => ({ center: 'Ms. Ngoc Ha Extra Class', bank: '', fees: { ...FEES } });
+const defSettings = () => ({ center: 'Ms. Ngoc Ha Extra Class', bank: '', fees: { ...FEES }, codes: {} });
 
 function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
@@ -280,12 +282,21 @@ function debts(data, ix) {
   });
   return rows;
 }
+// Hạn đóng học phí khóa sau: mở từ buổi 6 của khóa hiện tại, hạn = buổi 6 + 3 ngày
+const DUE_DAYS = 3;
+const daysBetween = (a, b) => Math.round((fromYmd(b) - fromYmd(a)) / 86400000);
+function dueInfo(ix, c) {
+  const st = ix.state[c]; if (!st || st.done < WARN) return null;
+  const s6 = sessOf(ix, c, st.course)[WARN - 1]; if (!s6) return null;
+  const due = addDays(s6.date, DUE_DAYS), t = today();
+  return { course: st.course + 1, open: s6.date, due, late: t > due ? daysBetween(due, t) : 0, left: t <= due ? daysBetween(t, due) : 0 };
+}
 function buildMsg(data, ix, s, course, done) {
   const next = course + 1, set = data.settings;
   const prog = done >= PER ? 'lớp đã hoàn thành Khóa ' + course + ' (8/8 buổi)' : 'lớp đã học ' + done + '/8 buổi của Khóa ' + course;
   return 'Kính gửi Quý phụ huynh em ' + s.name + ' (Lớp ' + s.cls + '),\n' +
     (set.center || 'Trung tâm') + ' xin thông báo: ' + prog + '. Học phí Khóa ' + next + ' (8 buổi) là ' + money(feeFor(data, ix, s)) + '.\n' +
-    'Kính mong Quý phụ huynh hoàn tất học phí trước buổi học đầu tiên của Khóa ' + next + '.' +
+    (dueInfo(ix, s.cls) ? 'Kính mong Quý phụ huynh hoàn tất học phí Khóa ' + next + ' trước ngày ' + fmtD(dueInfo(ix, s.cls).due) + '.' : 'Kính mong Quý phụ huynh hoàn tất học phí trước buổi học đầu tiên của Khóa ' + next + '.') +
     (set.bank ? '\nThông tin chuyển khoản: ' + set.bank + '\nNội dung CK: ' + s.id + ' ' + s.name + ' K' + next : '') +
     '\nTrân trọng cảm ơn Quý phụ huynh!';
 }
@@ -393,7 +404,8 @@ function Dashboard({ app }) {
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         ${CLASSES.map(c => {
           const st = ix.state[c];
-          const msg = st.done >= PER ? 'Đã xong khóa — chuẩn bị Khóa ' + (st.course + 1) : st.done >= WARN ? 'Đến mốc nhắc phí Khóa ' + (st.course + 1) : 'Còn ' + (WARN - st.done) + ' buổi tới mốc nhắc phí';
+          const du = dueInfo(ix, c);
+          const msg = du ? 'Hạn đóng Khóa ' + du.course + ': ' + fmtD(du.due) + (du.late ? ' · quá hạn ' + du.late + ' ngày' : du.left ? ' · còn ' + du.left + ' ngày' : ' · hôm nay') : 'Còn ' + (WARN - st.done) + ' buổi tới mốc nhắc phí';
           const n = data.students.filter(s => s.cls === c && isActive(s)).length;
           return html`<button type="button" key=${c} onClick=${() => go('diem-danh', c)} className="text-left rounded-xl border border-line p-4 hover:border-brand">
             <div className="flex items-baseline justify-between gap-2"><span className="text-xl font-bold">Lớp ${c}</span><span className="text-sm text-muted nowrap">${n} HS</span></div>
@@ -414,12 +426,13 @@ function Dashboard({ app }) {
         </label>
       </div>
       ${rows.length ? html`<div className="scroll"><table className="stack w-full text-sm">
-        <thead><tr><th className=${TH}>Học sinh</th><th className=${TH}>Lớp</th><th className=${TH}>Tiến độ hiện tại</th><th className=${TH}>Khóa kế tiếp</th><th className=${TH}>Thao tác</th></tr></thead>
+        <thead><tr><th className=${TH}>Học sinh</th><th className=${TH}>Lớp</th><th className=${TH}>Tiến độ hiện tại</th><th className=${TH}>Khóa kế tiếp</th><th className=${TH}>Hạn đóng</th><th className=${TH}>Thao tác</th></tr></thead>
         <tbody>${rows.map(r => html`<tr key=${r.s.id} >
           <td className=${TD}><div className="font-semibold">${r.s.name}</div><div className="text-xs text-muted nowrap">${r.s.id} · PH ${r.s.phone}</div></td>
           <td className=${TD}>Lớp ${r.s.cls}</td>
           <td className=${TD + ' nowrap'}><span className=${'font-semibold ' + (r.done >= PER ? 'text-bad' : 'text-amber')}>Lớp đã dạy ${r.done}/8 buổi</span> · Khóa ${r.course}</td>
           <td className=${TD}><${PaidBadge} p=${r.paid} course=${r.next} prefix=${true}/>${r.paid ? html`<div className="text-xs text-muted mt-1 nowrap">${money(r.paid.total)} · ${fmtD(r.paid.list[r.paid.list.length - 1].date)}</div>` : null}</td>
+          <td className=${TD + ' nowrap'}>${(du => !du ? '—' : r.paid ? html`<span className="text-muted">${fmtD(du.due)}</span>` : html`<div><span className=${'font-semibold ' + (du.late ? 'text-bad' : 'text-amber')}>${fmtD(du.due)}</span><div className=${'text-xs ' + (du.late ? 'text-bad' : 'text-muted')}>${du.late ? 'Quá hạn ' + du.late + ' ngày' : du.left ? 'Còn ' + du.left + ' ngày' : 'Hạn hôm nay'}</div></div>`)(dueInfo(ix, r.s.cls))}</td>
           <td className=${TD}><div className="flex flex-wrap gap-2">
             ${r.paid ? null : html`<button type="button" className=${B.sm + ' bg-brand text-onbrand'} onClick=${() => openPay({ sid: r.s.id, course: r.next })}><${Icon} n="Banknote" s=${16}/>Thu tiền ngay</button>`}
             <button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${() => copy(buildMsg(data, ix, r.s, r.course, r.done), 'Đã copy tin nhắn nhắc phí cho PH em ' + r.s.name + ' — dán vào Zalo để gửi.')}><${Icon} n="Copy" s=${16}/>Copy tin nhắn</button>
@@ -903,6 +916,23 @@ function SettingsModal({ app, onClose }) {
   const upFee = (c, v) => editSettings(st => ({ ...st, fees: { ...st.fees, [c]: digits(v) } }));
   useEffect(() => () => commitSettings(), []);
   const json = () => JSON.stringify(data, null, 1);
+  // Thu nhỏ ảnh QR (tối đa 600px) để lưu gọn trong Google Sheets
+  const onQr = e => {
+    const file = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 600 / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k);
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      let out = cv.toDataURL('image/png'); if (out.length > 160000) out = cv.toDataURL('image/jpeg', 0.85);
+      if (out.length > 400000) return notify('Ảnh quá lớn, chị chụp/cắt gọn vùng mã QR rồi tải lại.', 'err');
+      editSettings(st => ({ ...st, qr: out }), true); notify('Đã lưu ảnh QR' + (online ? ' lên Google Sheets.' : '.'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); notify('Không đọc được ảnh này.', 'err'); };
+    img.src = url;
+  };
   const onFile = e => {
     const file = e.target.files && e.target.files[0]; e.target.value = '';
     if (!file) return;
@@ -923,6 +953,26 @@ function SettingsModal({ app, onClose }) {
       <div><span className=${LBL}>Mức học phí gợi ý mỗi khóa (vẫn sửa tự do khi thu)</span>
         <div className="grid grid-cols-2 gap-3">${CLASSES.map(c => html`<div key=${c} className="relative"><span className="absolute left-3 top-2.5 text-sm text-muted">Lớp ${c}</span>
           <input inputMode="numeric" aria-label=${'Học phí lớp ' + c} className=${INP + ' pl-16 pr-8 text-right font-semibold'} value=${fmtNum(set.fees[c])} onChange=${e => upFee(c, e.target.value)}/><span className="absolute right-3 top-2.5 text-muted">₫</span></div>`)}</div></div>
+      <div className="rounded-xl border border-line p-4 space-y-3">
+        <p className="text-sm"><b>Ảnh mã QR chuyển khoản</b> (hiện trên trang phụ huynh để quét và chuyển khoản nhanh).</p>
+        <div className="flex flex-wrap items-center gap-3">
+          ${set.qr ? html`<img src=${set.qr} alt="Mã QR chuyển khoản" className="h-28 w-28 rounded-lg border border-line bg-white object-contain"/>` : html`<span className="grid h-28 w-28 place-items-center rounded-lg border border-dashed border-line text-[13px] text-muted text-center">Chưa có ảnh</span>`}
+          <div className="flex flex-col gap-2">
+            <label className=${B.sec + ' cursor-pointer'}><${Icon} n="ImageUp|Upload" s=${16}/>${set.qr ? 'Đổi ảnh QR' : 'Tải ảnh QR lên'}<input type="file" accept="image/*" className="sr-only" onChange=${onQr}/></label>
+            ${set.qr ? html`<button type="button" className=${B.sm + ' text-bad hover:bg-badsoft'} onClick=${() => { editSettings(st => ({ ...st, qr: '' }), true); notify('Đã xóa ảnh QR.'); }}>Xóa ảnh</button>` : null}
+          </div>
+        </div>
+      </div>
+      <div className="rounded-xl border border-line p-4 space-y-3">
+        <p className="text-sm"><b>Mã lớp cho phụ huynh.</b> Mỗi lớp một mã: phụ huynh nhập mã (hoặc bấm link riêng của lớp) để xem lịch học, tiến độ khóa, hạn đóng phí và thông tin chuyển khoản của <b>đúng lớp đó</b>. Không hiện tên hay số tiền của từng em.</p>
+        ${CLASSES.map(c => { const code = (set.codes || {})[c] || ''; const link = parentLink(code); return html`<div key=${c} className="flex flex-wrap items-center gap-2">
+          <span className="w-14 font-semibold">Lớp ${c}</span>
+          <input aria-label=${'Mã lớp ' + c} className=${INP + ' !w-36 font-mono font-semibold tracking-wider uppercase'} value=${code} maxLength="12" placeholder="Chưa có" onChange=${e => editSettings(st => ({ ...st, codes: { ...(st.codes || {}), [c]: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') } }))}/>
+          <button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${() => editSettings(st => ({ ...st, codes: { ...(st.codes || {}), [c]: newCode(c) } }))}><${Icon} n="Shuffle|RefreshCw" s=${15}/>${code ? 'Đổi mã' : 'Tạo mã'}</button>
+          ${code && !IN_GAS ? html`<button type="button" className=${B.sm + ' border border-line hover:bg-soft'} onClick=${() => copy('Lịch học & học phí Lớp ' + c + ': ' + link + '\n(Mã lớp: ' + code + ')', 'Đã copy link Lớp ' + c + ' — dán vào nhóm Zalo của lớp.')}><${Icon} n="Copy" s=${15}/>Copy link lớp ${c}</button>` : null}
+        </div>`; })}
+        <p className="text-[13px] text-muted">${online ? 'Mã tự lưu lên Google Sheets (sheet CaiDat). Đổi mã thì link cũ của lớp đó hết hiệu lực.' : 'Cần kết nối Google Sheets thì phụ huynh mới xem được.'}${IN_GAS ? ' Hãy mở ứng dụng bằng link GitHub để copy link riêng từng lớp.' : ''}</p>
+      </div>
       <div className="rounded-xl bg-soft p-4 space-y-3">
         <p className="text-sm"><b>Sao lưu.</b> ${online ? 'Dữ liệu chính nằm trên Google Sheets. Có thể tải thêm file sao lưu JSON để cất giữ.' : 'Dữ liệu chỉ lưu trên trình duyệt của máy này. Hãy tải file sao lưu định kỳ, hoặc kết nối Google Sheets để dùng chung nhiều thiết bị.'}</p>
         <div className="flex flex-wrap gap-2">
@@ -952,7 +1002,7 @@ function ConnModal({ app, onClose }) {
     const u = url.trim();
     if (!IN_GAS && !/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) { setErr('Link phải có dạng https://script.google.com/macros/s/…/exec'); return; }
     setBusy(true); setErr('');
-    connect({ url: IN_GAS ? '' : u, key: key.trim() }).then(() => { setBusy(false); onClose(); }).catch(er => { setBusy(false); setErr(er.message); });
+    connect({ url: IN_GAS ? '' : u, key: key.trim() || '-' }).then(() => { setBusy(false); onClose(); }).catch(er => { setBusy(false); setErr(er.message); });
   };
   return html`<${Modal} title="Kết nối Google Sheets" onClose=${onClose}>
     <form className="space-y-4" onSubmit=${test}>
@@ -960,7 +1010,7 @@ function ConnModal({ app, onClose }) {
         ${online ? (sync.st === 'error' ? 'Đã cấu hình nhưng đang lỗi: ' + sync.msg : 'Đang dùng chung dữ liệu qua Google Sheets' + (pendingN ? ' · ' + pendingN + ' thao tác chờ gửi' : '')) : 'Chưa kết nối — dữ liệu chỉ nằm trên máy này.'}</p>
       ${IN_GAS ? html`<p className="text-sm text-muted">Ứng dụng đang chạy trực tiếp trong Google Apps Script nên tự nối với file Sheets, không cần dán link.</p>` : html`<div><label className=${LBL} htmlFor="cn-url">Link Web App (GOOGLE_SCRIPT_URL)</label>
         <input id="cn-url" className=${INP} value=${url} onChange=${e => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" autoComplete="off"/></div>`}
-      <div><label className=${LBL} htmlFor="cn-key">Mã bảo mật (chỉ khi đã đặt SECRET trong Code.gs)</label>
+      <div><label className=${LBL} htmlFor="cn-key">Mật khẩu (SECRET trong Code.gs)</label>
         <input id="cn-key" className=${INP} value=${key} onChange=${e => setKey(e.target.value)} placeholder="Để trống nếu không dùng" autoComplete="off"/></div>
       ${err ? html`<p className="rounded-xl bg-badsoft text-bad px-3 py-2 text-sm">${err}</p>` : null}
       <p className="text-[13px] text-muted">Khi bấm kết nối, ứng dụng tải dữ liệu từ 4 sheet HocSinh, BuoiDay, HocPhi, CaiDat. Nếu file Sheets còn trống, bạn được hỏi có đẩy dữ liệu đang có trên máy lên không.</p>
@@ -973,9 +1023,146 @@ function ConnModal({ app, onClose }) {
   <//>`;
 }
 
+/* ---------- Màn hình chào: Giáo viên (mật khẩu) / Phụ huynh – Học sinh (mã lớp) ---------- */
+const isAuthErr = m => /mã bảo mật|mật khẩu/i.test(m || '');
+function LockScreen({ center, onUnlock, onParent }) {
+  const [role, setRole] = useState('');
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const submit = e => {
+    e.preventDefault(); if (!pass.trim()) return;
+    setBusy(true); setErr('');
+    onUnlock(pass.trim()).catch(er => { setBusy(false); setErr(isAuthErr(er.message) ? 'Mật khẩu không đúng.' : er.message); });
+  };
+  const roleBtn = (id, icon, title, sub) => html`<button type="button" onClick=${() => id === 'ph' ? onParent() : setRole(id)}
+    className="w-full flex items-center gap-4 rounded-2xl border border-line bg-card p-4 text-left hover:border-brand">
+    <span className="rounded-xl bg-brandsoft text-brand p-3"><${Icon} n=${icon} s=${26}/></span>
+    <span><span className="block text-lg font-bold">${title}</span><span className="block text-sm text-muted">${sub}</span></span></button>`;
+  return html`<div className="fixed inset-0 z-[90] overflow-auto bg-brand p-4 grid place-items-center">
+    <div className="pop w-full max-w-sm rounded-2xl bg-bg text-ink p-6 shadow-2xl space-y-4">
+      <div className="flex items-center gap-3"><span className="rounded-xl bg-brand text-onbrand p-2"><${Icon} n="GraduationCap" s=${24}/></span>
+        <div><h1 className="text-xl font-bold leading-tight">Lịch học & học phí</h1><p className="text-sm text-muted">${center || 'Ms. Ngoc Ha Extra Class'}</p></div></div>
+      ${role !== 'gv' ? html`<div className="space-y-3"><p className="font-medium">Bạn là:</p>
+        ${roleBtn('ph', 'Users', 'Phụ huynh / Học sinh', 'Xem lịch học và hạn đóng học phí của lớp')}
+        ${roleBtn('gv', 'Lock', 'Giáo viên', 'Điểm danh, thu học phí, báo cáo')}</div>`
+      : html`<form onSubmit=${submit} className="space-y-4">
+        <div><label className=${LBL} htmlFor="lk-pass">Mật khẩu giáo viên</label>
+          <input id="lk-pass" type="password" autoComplete="current-password" autoFocus className=${INP} value=${pass} onChange=${e => setPass(e.target.value)}/></div>
+        ${err ? html`<p className="rounded-xl bg-badsoft text-bad px-3 py-2 text-sm">${err}</p>` : null}
+        <button type="submit" className=${B.pri + ' w-full'} disabled=${busy}><${Icon} n=${busy ? 'LoaderCircle|Loader2' : 'LockOpen|Unlock'} s=${18} c=${busy ? 'animate-spin' : ''}/>${busy ? 'Đang kiểm tra…' : 'Vào trang quản lý'}</button>
+        <button type="button" className=${B.sm + ' w-full text-muted hover:bg-soft'} onClick=${() => { setRole(''); setErr(''); }}>← Quay lại</button>
+      </form>`}
+    </div>
+  </div>`;
+}
+
+/* ---------- Trang phụ huynh (theo mã lớp) ---------- */
+const urlParams = (() => { try { return new URLSearchParams(location.search); } catch (e) { return new URLSearchParams(''); } })();
+const PARENT = urlParams.has('phu-huynh') || urlParams.has('ma') || location.hash === '#phu-huynh';
+const parentLink = code => location.origin + location.pathname + '?ma=' + encodeURIComponent(code || '');
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newCode = c => 'L' + c + Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+const PH_KEY = 'ttdt-ph-ma';
+function fetchPublic(conn, code) {
+  const body = { action: 'public', code };
+  if (IN_GAS) return gasRun(JSON.stringify(body));
+  if (!conn.url) return Promise.reject(new Error('Chưa cấu hình link Google Sheets.'));
+  return fetch(conn.url + (conn.url.includes('?') ? '&' : '?') + 'action=public&code=' + encodeURIComponent(code), { redirect: 'follow' })
+    .then(r => { if (!r.ok) throw new Error('Lỗi HTTP ' + r.status); return r.text(); }).then(parseRes);
+}
+function ParentApp({ onTeacher }) {
+  const [code, setCode] = useState(() => { const u = (urlParams.get('ma') || '').trim().toUpperCase(); if (u) return u; try { return localStorage.getItem(PH_KEY) || ''; } catch (e) { return ''; } });
+  const [input, setInput] = useState('');
+  const [pub, setPub] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [at, setAt] = useState(null);
+  const load = c => {
+    if (!c) return; setBusy(true); setErr('');
+    fetchPublic(loadConn(), c).then(o => { setPub(o); setAt(new Date()); setBusy(false); try { localStorage.setItem(PH_KEY, c); } catch (e) {} })
+      .catch(e => { setBusy(false); setPub(null);
+        const m = /Mã lớp không đúng/.test(e.message) ? 'Mã lớp không đúng. Vui lòng kiểm tra lại mã cô gửi trong nhóm Zalo.' : /Không rõ thao tác/.test(e.message) ? 'Trang phụ huynh đang được cập nhật, vui lòng quay lại sau.' : 'Không tải được lịch học. Vui lòng thử lại.';
+        setErr(m); if (/Mã lớp/.test(m)) { try { localStorage.removeItem(PH_KEY); } catch (x) {} setCode(''); } });
+  };
+  useEffect(() => { load(code); }, [code]);
+  const submit = e => { e.preventDefault(); const c = input.trim().toUpperCase(); if (c) setCode(c); };
+  const change = () => { try { localStorage.removeItem(PH_KEY); } catch (e) {} setPub(null); setCode(''); setInput(''); setErr(''); };
+  const cur = pub ? String(pub.cls) : '';
+  const mine = ((pub && pub.sessions) || []).map(x => ({ course: Number(x.course) || 1, date: String(x.date).slice(0, 10) }))
+    .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const course = mine.reduce((m, x) => Math.max(m, x.course), 0) || 1;
+  const list = mine.filter(x => x.course === course);
+  const done = list.length;
+  const s6 = list[WARN - 1];
+  const due = s6 ? addDays(s6.date, DUE_DAYS) : '';
+  const t = today(), late = due && t > due ? daysBetween(due, t) : 0;
+  const fee = pub ? Number(pub.fee) || 0 : 0;
+  const qrOk = !!(pub && typeof pub.qr === 'string' && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(pub.qr));
+  const past = Array.from({ length: course - 1 }, (_, i) => i + 1).reverse().map(n => { const a = mine.filter(x => x.course === n); return { n, from: a[0] && a[0].date, to: a.length && a[a.length - 1].date, k: a.length }; }).filter(x => x.k);
+  const center = (pub && pub.center) || 'Ms. Ngoc Ha Extra Class';
+  return html`<div className="min-h-screen pb-12">
+    <header className="bg-brand text-onbrand">
+      <div className="mx-auto max-w-[760px] px-4 py-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3"><span className="rounded-xl bg-card text-brand p-2"><${Icon} n="GraduationCap" s=${26}/></span>
+          <div><h1 className="text-[clamp(22px,4vw,30px)] font-bold leading-tight">Lịch học & học phí${cur ? ' · Lớp ' + cur : ''}</h1><p className="text-sm opacity-90">${center} · Dành cho Quý phụ huynh và học sinh</p></div></div>
+        ${pub ? html`<button type="button" className="inline-flex items-center gap-2 h-10 px-3 rounded-xl border border-white/30 hover:bg-white/10 text-sm font-medium" onClick=${change}>Đổi mã lớp</button>` : null}
+      </div>
+    </header>
+    <main className="mx-auto max-w-[760px] px-4 py-6 space-y-5">
+      ${!code ? html`<form onSubmit=${submit} className=${CARD + ' p-5 space-y-3 max-w-md'}>
+        <label className="block font-semibold" htmlFor="ph-ma">Nhập mã lớp</label>
+        <p className="text-sm text-muted -mt-2">Mã lớp do cô gửi trong nhóm Zalo của lớp (ví dụ: L7ABC12).</p>
+        <input id="ph-ma" autoFocus autoCapitalize="characters" autoComplete="off" className=${INP + ' font-mono text-lg font-semibold tracking-widest uppercase'} value=${input} onChange=${e => setInput(e.target.value.toUpperCase())} placeholder="Mã lớp"/>
+        ${err ? html`<p className="rounded-xl bg-badsoft text-bad px-3 py-2 text-sm">${err}</p>` : null}
+        <button type="submit" className=${B.pri + ' w-full'} disabled=${busy}>${busy ? 'Đang kiểm tra…' : 'Xem lịch học'}</button>
+      </form>` : null}
+      ${code && err ? html`<div className="rounded-2xl bg-badsoft text-bad p-4 flex flex-wrap items-center justify-between gap-3"><span className="font-medium">${err}</span><button type="button" className=${B.sm + ' border border-current'} onClick=${() => load(code)}>Thử lại</button></div>` : null}
+      ${code && !pub && !err ? html`<div className="py-16 text-center text-muted"><span className="inline-flex text-brand"><${Icon} n="LoaderCircle|Loader2" s=${36} c="animate-spin"/></span><p className="mt-2">Đang tải lịch học…</p></div>` : null}
+      ${pub ? html`<div className="space-y-5">
+        <section className=${CARD + ' p-5'}>
+          ${mine.length ? html`<div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-xl font-bold">Lớp ${cur} · Khóa ${course}</h2><span className="text-sm font-semibold text-brand">Đã học ${done}/8 buổi</span></div>
+            <ol className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              ${Array.from({ length: PER }, (_, i) => { const x = list[i]; const warn = i === WARN - 1;
+                return html`<li key=${i} className=${'rounded-xl border px-3 py-2 ' + (x ? (warn ? 'border-amber bg-ambersoft' : 'border-brand bg-brandsoft') : 'border-dashed border-line')}>
+                  <div className=${'text-xs font-semibold ' + (x ? (warn ? 'text-amber' : 'text-brand') : 'text-muted')}>Buổi ${i + 1}${warn ? ' · nhắc phí' : ''}</div>
+                  <div className=${'font-semibold nowrap ' + (x ? '' : 'text-muted')}>${x ? fmtD(x.date) : 'Sắp tới'}</div></li>`; })}
+            </ol></div>` : html`<${Empty} text="Lớp chưa có lịch học."/>`}
+        </section>
+        ${mine.length ? html`<section className=${'rounded-2xl p-5 space-y-3 ' + (s6 ? (late ? 'bg-badsoft text-bad' : 'bg-ambersoft text-amber') : 'bg-soft')}>
+          <h2 className="text-lg font-bold flex items-center gap-2"><${Icon} n="Bell" s=${20}/>Học phí Khóa ${course + 1}</h2>
+          ${s6 ? html`<div className="space-y-3"><p className="text-[17px]">Lớp đã học đến buổi 6 (ngày ${fmtD(s6.date)}). <b>Hạn đóng học phí Khóa ${course + 1}: ${fmtD(due)}</b>${late ? ' — đã quá hạn ' + late + ' ngày.' : t === due ? ' (hôm nay).' : ' (còn ' + daysBetween(t, due) + ' ngày).'}</p>
+            <p className="text-ink">Kính mong Quý phụ huynh vui lòng hoàn tất học phí đúng hạn để các con được học tập liên tục. Xin chân thành cảm ơn!</p></div>`
+          : html`<p className="text-ink">Thông báo học phí Khóa ${course + 1} sẽ bắt đầu từ <b>buổi 6</b> của khóa này (còn ${WARN - done} buổi nữa). Hạn đóng là <b>${DUE_DAYS} ngày sau buổi 6</b>.</p>`}
+          ${fee || pub.bank || qrOk ? html`<div className="rounded-xl bg-card text-ink p-4 space-y-1 text-[15px]">
+            ${qrOk ? html`<div className="pb-2 text-center"><img src=${pub.qr} alt="Mã QR chuyển khoản" className="mx-auto w-full max-w-[260px] rounded-lg border border-line bg-white"/><p className="mt-1 text-[13px] text-muted">Quét mã bằng ứng dụng ngân hàng · nhấn giữ ảnh để lưu</p></div>` : null}
+            ${fee ? html`<p>Học phí mỗi khóa (8 buổi): <b>${money(fee)}</b></p>` : null}
+            ${pub.bank ? html`<div><p>Chuyển khoản: <b>${pub.bank}</b></p><p>Nội dung: <b>Họ tên con – Lớp ${cur} – K${course + 1}</b></p></div>` : null}
+          </div>` : null}
+        </section>` : null}
+        ${past.length ? html`<section className=${CARD}>
+          <h3 className="px-5 py-3 border-b border-line font-semibold">Các khóa đã học</h3>
+          <ul>${past.map(p => html`<li key=${p.n} className="flex justify-between gap-3 px-5 py-3 border-b border-line last:border-0"><span>Khóa ${p.n}</span><span className="text-muted nowrap">${fmtD(p.from)} → ${fmtD(p.to)} · ${p.k} buổi</span></li>`)}</ul>
+        </section>` : null}
+        <p className="text-[13px] text-muted flex flex-wrap items-center gap-2">Cập nhật lúc ${at ? pad(at.getHours()) + ':' + pad(at.getMinutes()) : ''} · Mỗi khóa 8 buổi, tính theo buổi lớp học thực tế (ngày nghỉ không tính).<button type="button" className=${B.sm + ' text-brand hover:bg-brandsoft'} onClick=${() => load(code)}><${Icon} n="RefreshCw" s=${15}/>Tải lại</button></p>
+      </div>` : null}
+      ${onTeacher ? html`<p className="pt-4 text-center"><button type="button" className="text-[13px] text-muted underline" onClick=${onTeacher}>Giáo viên đăng nhập</button></p>` : null}
+    </main>
+  </div>`;
+}
+
+function Root() {
+  // Máy phụ huynh đã nhập mã lớp trước đó (và không phải máy giáo viên) → mở thẳng trang phụ huynh
+  const [mode, setMode] = useState(() => { if (PARENT) return 'parent'; try { const c = loadConn(); if (isOnline(c) && !c.key && localStorage.getItem(PH_KEY)) return 'parent'; } catch (e) {} return 'app'; });
+  useEffect(() => { document.title = mode === 'parent' ? 'Lịch học & học phí' : 'Điểm danh & Học phí'; }, [mode]);
+  return mode === 'parent' ? html`<${ParentApp} onTeacher=${() => setMode('app')}/>` : html`<${App} onParent=${() => setMode('parent')}/>`;
+}
+
 /* ---------- Ứng dụng ---------- */
-function App() {
-  const [data, setData] = useState(load);
+function App({ onParent }) {
+  // Chưa đăng nhập giáo viên (có Google Sheets nhưng chưa có mật khẩu) → không nạp bản sao dữ liệu cũ trên máy
+  const [data, setData] = useState(() => { const d = load(), c = loadConn(); return isOnline(c) && !c.key ? { ...d, students: [], sessions: [], payments: [] } : d; });
   const ix = useMemo(() => buildIndex(data), [data]);
   const hashTab = () => { const h = location.hash.slice(1); return TABS.some(t => t.id === h) ? h : 'tong-quan'; };
   const [tab, setTab] = useState(hashTab);
@@ -988,7 +1175,8 @@ function App() {
   const [conn, setConn] = useState(loadConn);
   const online = isOnline(conn);
   const [sync, setSync] = useState({ st: online ? 'loading' : 'local', msg: '', at: null });
-  const [booting, setBooting] = useState(online);
+  const [booting, setBooting] = useState(online && !!conn.key);
+  const [locked, setLocked] = useState(() => isOnline(loadConn()) && !loadConn().key);   // chưa có mật khẩu → màn hình chào
   const dl = useRef(null), tm = useRef(0), connRef = useRef(conn), q = useRef(loadPending()), flushP = useRef(null);
   connRef.current = conn;
   const dataRef = useRef(data); dataRef.current = data;
@@ -1008,7 +1196,7 @@ function App() {
       ? send(q.current[0]).then(() => { q.current.shift(); persistQ(); return step(); })
       : Promise.resolve();
     flushP.current = step().then(() => { flushP.current = null; setSync({ st: 'ok', msg: '', at: new Date() }); },
-      e => { flushP.current = null; const m = e instanceof TypeError ? 'Mất kết nối tới Google Sheets' : e.message; setSync({ st: 'error', msg: m, at: null }); throw new Error(m); });
+      e => { flushP.current = null; const m = e instanceof TypeError ? 'Mất kết nối tới Google Sheets' : e.message; if (isAuthErr(m)) lockOut(); setSync({ st: 'error', msg: m, at: null }); throw new Error(m); });
     return flushP.current;
   };
   // Gửi 1 thao tác; nếu Code.gs trên Google còn bản cũ (chưa có deleteStudent) thì xóa bằng các lệnh cũ:
@@ -1028,8 +1216,11 @@ function App() {
   const payRow = (p, stuMap) => { const s = (stuMap || ix.stu)[p.sid] || {}; return { ...p, name: s.name || '', cls: s.cls || '' }; };
   const pushAll = d => { const m = {}; d.students.forEach(s => { m[s.id] = s; }); q.current = [{ action: 'importAll', students: d.students, sessions: d.sessions, payments: d.payments.map(p => payRow(p, m)), settings: d.settings || dataRef.current.settings }]; persistQ(); return flush(); };
   // Cài đặt: sửa đến đâu hiện đến đó, gửi lên sheet CaiDat sau 0,9 giây ngừng gõ (hoặc khi đóng cửa sổ Cài đặt)
-  const commitSettings = () => { clearTimeout(setTm.current); if (!setDirty.current) return; setDirty.current = false; push({ action: 'saveSettings', settings: dataRef.current.settings }); };
-  const editSettings = fn => { setData(d => ({ ...d, settings: fn(d.settings) })); setDirty.current = true; clearTimeout(setTm.current); setTm.current = setTimeout(commitSettings, 900); };
+  // Ảnh QR khá nặng nên chỉ gửi lên khi ảnh thay đổi
+  const qrDirty = useRef(false);
+  const commitSettings = () => { clearTimeout(setTm.current); if (!setDirty.current) return; setDirty.current = false;
+    const st = { ...dataRef.current.settings }; if (!qrDirty.current) delete st.qr; qrDirty.current = false; push({ action: 'saveSettings', settings: st }); };
+  const editSettings = (fn, isQr) => { setData(d => ({ ...d, settings: fn(d.settings) })); setDirty.current = true; if (isQr) qrDirty.current = true; clearTimeout(setTm.current); setTm.current = setTimeout(commitSettings, 900); };
   const seedSettings = n => { if (!n.settings) push({ action: 'saveSettings', settings: dataRef.current.settings }); };
   const refresh = (silent) => {
     setSync(x => ({ ...x, st: 'loading' }));
@@ -1038,9 +1229,21 @@ function App() {
       seedSettings(n);
       setSync({ st: 'ok', msg: '', at: new Date() });
       if (!silent) notify('Đã tải dữ liệu mới nhất từ Google Sheets.');
-    }).catch(e => { setSync({ st: 'error', msg: e.message, at: null }); if (!silent) notify(e.message, 'err'); })
+    }).catch(e => { if (isAuthErr(e.message)) { lockOut(); return; } setSync({ st: 'error', msg: e.message, at: null }); if (!silent) notify(e.message, 'err'); })
       .finally(() => setBooting(false));
   };
+  // Mật khẩu: Google từ chối (sai/thiếu mật khẩu) → khóa ứng dụng, xóa bản sao dữ liệu trên máy
+  const lockOut = () => { setLocked(true); setBooting(false); setData(d => ({ students: [], sessions: [], payments: [], settings: d.settings, sample: false })); };
+  const unlock = pass => {
+    const c = { ...connRef.current, key: pass };
+    return fetchAllData(c).then(n => {
+      saveConn(c); connRef.current = c; setConn(c);
+      setData(d => ({ ...n, settings: mergeSettings(d.settings, n.settings), sample: false }));
+      setLocked(false); setSync({ st: 'ok', msg: '', at: new Date() }); flush().catch(() => {});
+      notify('Đã mở khóa.');
+    });
+  };
+  const logout = () => { const c = { ...connRef.current, key: '' }; saveConn(c); connRef.current = c; setConn(c); q.current = []; persistQ(); lockOut(); };
   const connect = c => fetchAllData(c).then(n => {
     const apply = (nd, text) => {
       saveConn(c); connRef.current = c; setConn(c); q.current = []; persistQ();
@@ -1062,7 +1265,7 @@ function App() {
 
   useEffect(() => {
     try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl.current = d; }).catch(() => {}); } catch (e) {}
-    if (online) refresh(true);
+    if (online && connRef.current.key) refresh(true);
     const f = () => setTab(hashTab()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
   }, []);
   const go = (id, c) => { if (c) setFocusCls(c); setTab(id); try { location.hash = id; } catch (e) {} scrollTo(0, 0); };
@@ -1112,6 +1315,7 @@ function App() {
             <button type="button" className=${HB} onClick=${() => setModal('kn')} aria-label="Cài đặt kết nối Google Sheets"><${Icon} n="Sheet|Table" s=${18}/><span className="hidden sm:inline">${online ? 'Google Sheets' : 'Cài đặt kết nối'}</span></button>
             <button type="button" className=${HB} onClick=${() => setModal('hs')}><${Icon} n="Users" s=${18}/><span>Học sinh</span></button>
             <button type="button" className=${HB} onClick=${() => setModal('cd')} aria-label="Cài đặt"><${Icon} n="Settings" s=${18}/><span className="hidden sm:inline">Cài đặt</span></button>
+            ${online && conn.key ? html`<button type="button" className=${HB} onClick=${() => ask('Khóa ứng dụng trên máy này?', 'Lần sau mở ứng dụng trên máy này phải nhập lại mật khẩu. Dữ liệu trên Google Sheets không bị ảnh hưởng.', logout, { okText: 'Khóa' })} aria-label="Khóa ứng dụng"><${Icon} n="Lock" s=${18}/><span className="hidden sm:inline">Khóa</span></button>` : null}
           </div>
         </div>
         <nav className="scroll mt-5 flex gap-1" aria-label="Chức năng">
@@ -1137,6 +1341,7 @@ function App() {
     ${modal === 'hs' ? html`<${StudentsModal} app=${app} onClose=${() => setModal('')}/>` : null}
     ${modal === 'cd' ? html`<${SettingsModal} app=${app} onClose=${() => setModal('')}/>` : null}
     ${modal === 'kn' ? html`<${ConnModal} app=${app} onClose=${() => setModal('')}/>` : null}
+    ${locked ? html`<${LockScreen} center=${data.settings.center} onUnlock=${unlock} onParent=${onParent}/>` : null}
     ${booting ? html`<div className="fixed inset-0 z-[80] grid place-items-center bg-bg">
       <div className="pop text-center px-6"><span className="inline-flex text-brand"><${Icon} n="LoaderCircle|Loader2" s=${40} c="animate-spin"/></span>
         <p className="mt-3 font-semibold">Đang tải dữ liệu từ Google Sheets…</p><p className="text-sm text-muted">Học sinh · Buổi dạy & điểm danh · Thu học phí</p></div></div>` : null}
@@ -1153,7 +1358,7 @@ function App() {
   </div>`;
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${Root}/>`);
 }
 </script>
 </body>
