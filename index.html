@@ -97,7 +97,28 @@ function parseAtt(a) {
   if (a && typeof a === 'object') return a;
   const o = {}; String(a || '').split(/[,;]/).forEach(x => { const [k, v] = x.split('=').map(t => (t || '').trim()); if (k && v) o[k] = v; }); return o;
 }
-function mergeSettings(local, remote) { return remote ? { ...local, ...remote, fees: { ...local.fees, ...(remote.fees || {}) }, codes: { ...(local.codes || {}), ...(remote.codes || {}) } } : local; }
+function mergeSettings(local, remote) { return remote ? { ...local, ...remote, fees: { ...local.fees, ...(remote.fees || {}) }, codes: { ...(local.codes || {}), ...(remote.codes || {}) }, schedules: { ...(local.schedules || {}), ...(remote.schedules || {}) } } : local; }
+/* ---------- Lịch học cố định của lớp ---------- */
+const WEEKDAYS = [[1, 'Thứ 2'], [2, 'Thứ 3'], [3, 'Thứ 4'], [4, 'Thứ 5'], [5, 'Thứ 6'], [6, 'Thứ 7'], [0, 'Chủ nhật']];
+const dayName = d => (WEEKDAYS.find(w => w[0] === Number(d)) || [0, ''])[1];
+const cleanSchedule = sc => {
+  if (!sc || typeof sc !== 'object') return null;
+  const rows = (Array.isArray(sc.rows) ? sc.rows : []).map(r => ({ day: Number(r.day), start: String(r.start || '').slice(0, 5), end: String(r.end || '').slice(0, 5) }))
+    .filter(r => r.day >= 0 && r.day <= 6);
+  return { from: /^\d{4}-\d{2}-\d{2}$/.test(String(sc.from || '')) ? String(sc.from) : '', rows };
+};
+const sortRows = rows => rows.slice().sort((a, b) => ((a.day + 6) % 7) - ((b.day + 6) % 7) || (a.start < b.start ? -1 : 1));
+// Dự kiến ngày các buổi tiếp theo theo lịch học (bắt đầu sau buổi đã dạy gần nhất, không sớm hơn hôm nay)
+function predictDates(sc, lastDate, count) {
+  sc = cleanSchedule(sc); if (!sc || !sc.rows.length || count <= 0) return [];
+  let d = [lastDate ? addDays(lastDate, 1) : '', today(), sc.from].filter(Boolean).sort().pop();
+  const out = [];
+  for (let i = 0; i < 400 && out.length < count; i++, d = addDays(d, 1)) {
+    const wd = fromYmd(d).getDay();
+    sortRows(sc.rows).filter(r => r.day === wd).forEach(r => { if (out.length < count) out.push({ date: d, start: r.start, end: r.end }); });
+  }
+  return out;
+}
 function normalize(o) {
   const str = v => v == null ? '' : String(v).trim();
   const day = v => { const t = str(v); if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10); const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t); if (m) return m[3] + '-' + pad(m[2]) + '-' + pad(m[1]); const d = new Date(t); return t && !isNaN(d) ? ymd(d) : ''; };
@@ -109,6 +130,7 @@ function normalize(o) {
       const out = {}; if (st.center != null) out.center = str(st.center); if (st.bank != null) out.bank = str(st.bank);
       if (st.fees) { out.fees = {}; Object.keys(st.fees).forEach(c => { out.fees[c] = Number(String(st.fees[c]).replace(/\D/g, '')) || 0; }); }
       if (st.codes) { out.codes = {}; Object.keys(st.codes).forEach(c => { out.codes[c] = str(st.codes[c]).toUpperCase(); }); }
+      if (st.schedules) { out.schedules = {}; Object.keys(st.schedules).forEach(c => { const v = cleanSchedule(st.schedules[c]); if (v) out.schedules[c] = v; }); }
       if (st.qr != null) out.qr = /^data:image\//.test(str(st.qr)) ? str(st.qr) : '';
       return out;
     })(),
@@ -153,7 +175,7 @@ const NAMES = {
 /* Lịch học 2 buổi/tuần; tổng số buổi đã dạy quyết định đang ở khóa nào:
    Lớp 6: 14 buổi (Khóa 2 – 6/8), Lớp 7: 15 (Khóa 2 – 7/8), Lớp 8: 11 (Khóa 2 – 3/8), Lớp 9: 16 (Khóa 2 – xong 8/8) */
 const PLAN = { '6': { days: [1, 4], total: 14 }, '7': { days: [2, 5], total: 15 }, '8': { days: [3, 6], total: 11 }, '9': { days: [2, 6], total: 16 } };
-const defSettings = () => ({ center: 'Ms. Ngoc Ha Extra Class', bank: '', fees: { ...FEES }, codes: {} });
+const defSettings = () => ({ center: 'Ms. Ngoc Ha Extra Class', bank: '', fees: { ...FEES }, codes: {}, schedules: {} });
 
 function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
@@ -953,6 +975,26 @@ function SettingsModal({ app, onClose }) {
       <div><span className=${LBL}>Mức học phí gợi ý mỗi khóa (vẫn sửa tự do khi thu)</span>
         <div className="grid grid-cols-2 gap-3">${CLASSES.map(c => html`<div key=${c} className="relative"><span className="absolute left-3 top-2.5 text-sm text-muted">Lớp ${c}</span>
           <input inputMode="numeric" aria-label=${'Học phí lớp ' + c} className=${INP + ' pl-16 pr-8 text-right font-semibold'} value=${fmtNum(set.fees[c])} onChange=${e => upFee(c, e.target.value)}/><span className="absolute right-3 top-2.5 text-muted">₫</span></div>`)}</div></div>
+      <div className="rounded-xl border border-line p-4 space-y-4">
+        <p className="text-sm"><b>Lịch học từng lớp</b> (phụ huynh xem được; dùng để dự kiến ngày các buổi sắp tới và hạn đóng phí).</p>
+        ${CLASSES.map(c => { const sc = cleanSchedule((set.schedules || {})[c]) || { from: '', rows: [] };
+          const upd = f => editSettings(st => { const cur = cleanSchedule((st.schedules || {})[c]) || { from: '', rows: [] }; return { ...st, schedules: { ...(st.schedules || {}), [c]: f(cur) } }; });
+          const setRow = (i, k, v) => upd(x => ({ ...x, rows: x.rows.map((r, j) => j === i ? { ...r, [k]: k === 'day' ? Number(v) : v } : r) }));
+          return html`<div key=${c} className="rounded-xl bg-soft p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2"><span className="w-14 font-semibold">Lớp ${c}</span>
+              <label className="text-sm text-muted" htmlFor=${'lich-from-' + c}>Bắt đầu từ</label>
+              <input id=${'lich-from-' + c} type="date" className=${INP + ' !w-44'} value=${sc.from} onChange=${e => upd(x => ({ ...x, from: e.target.value }))}/></div>
+            ${sc.rows.map((r, i) => html`<div key=${i} className="flex flex-wrap items-center gap-2 sm:pl-16">
+              <select aria-label=${'Thứ - lớp ' + c} className=${INP + ' !w-32'} value=${r.day} onChange=${e => setRow(i, 'day', e.target.value)}>${WEEKDAYS.map(w => html`<option key=${w[0]} value=${w[0]}>${w[1]}</option>`)}</select>
+              <input aria-label="Từ giờ" type="time" className=${INP + ' !w-32'} value=${r.start} onChange=${e => setRow(i, 'start', e.target.value)}/>
+              <span className="text-muted">đến</span>
+              <input aria-label="Đến giờ" type="time" className=${INP + ' !w-32'} value=${r.end} onChange=${e => setRow(i, 'end', e.target.value)}/>
+              ${r.start && r.end && r.end <= r.start ? html`<span className="text-xs text-bad">Giờ kết thúc phải sau giờ bắt đầu</span>` : null}
+              <button type="button" className=${B.icon + ' hover:text-bad'} aria-label="Xóa dòng" title="Xóa dòng" onClick=${() => upd(x => ({ ...x, rows: x.rows.filter((_, j) => j !== i) }))}><${Icon} n="Trash2" s=${16}/></button>
+            </div>`)}
+            <div className="sm:pl-16"><button type="button" className=${B.sm + ' border border-line bg-card hover:bg-bg'} onClick=${() => upd(x => ({ ...x, rows: [...x.rows, { day: x.rows.length ? (x.rows[x.rows.length - 1].day + 2) % 7 : 1, start: x.rows.length ? x.rows[x.rows.length - 1].start : '17:30', end: x.rows.length ? x.rows[x.rows.length - 1].end : '19:00' }] }))}><${Icon} n="Plus" s=${15}/>Thêm buổi trong tuần</button></div>
+          </div>`; })}
+      </div>
       <div className="rounded-xl border border-line p-4 space-y-3">
         <p className="text-sm"><b>Ảnh mã QR chuyển khoản</b> (hiện trên trang phụ huynh để quét và chuyển khoản nhanh).</p>
         <div className="flex flex-wrap items-center gap-3">
@@ -1098,6 +1140,9 @@ function ParentApp({ onTeacher }) {
   const due = s6 ? addDays(s6.date, DUE_DAYS) : '';
   const t = today(), late = due && t > due ? daysBetween(due, t) : 0;
   const fee = pub ? Number(pub.fee) || 0 : 0;
+  const sched = pub ? cleanSchedule(pub.schedule) : null;
+  const upcoming = predictDates(sched, mine.length ? mine[mine.length - 1].date : '', PER - done);
+  const s6plan = !s6 && upcoming[WARN - 1 - done];
   const qrOk = !!(pub && typeof pub.qr === 'string' && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(pub.qr));
   const past = Array.from({ length: course - 1 }, (_, i) => i + 1).reverse().map(n => { const a = mine.filter(x => x.course === n); return { n, from: a[0] && a[0].date, to: a.length && a[a.length - 1].date, k: a.length }; }).filter(x => x.k);
   const center = (pub && pub.center) || 'Ms. Ngoc Ha Extra Class';
@@ -1127,19 +1172,24 @@ function ParentApp({ onTeacher }) {
               ${Array.from({ length: PER }, (_, i) => { const x = list[i]; const warn = i === WARN - 1;
                 return html`<li key=${i} className=${'rounded-xl border px-3 py-2 ' + (x ? (warn ? 'border-amber bg-ambersoft' : 'border-brand bg-brandsoft') : 'border-dashed border-line')}>
                   <div className=${'text-xs font-semibold ' + (x ? (warn ? 'text-amber' : 'text-brand') : 'text-muted')}>Buổi ${i + 1}${warn ? ' · nhắc phí' : ''}</div>
-                  <div className=${'font-semibold nowrap ' + (x ? '' : 'text-muted')}>${x ? fmtD(x.date) : 'Sắp tới'}</div></li>`; })}
+                  <div className=${'font-semibold nowrap ' + (x ? '' : 'text-muted')}>${x ? fmtD(x.date) : upcoming[i - done] ? 'Dự kiến ' + fmtD(upcoming[i - done].date).slice(0, 5) : 'Sắp tới'}</div></li>`; })}
             </ol></div>` : html`<${Empty} text="Lớp chưa có lịch học."/>`}
         </section>
         ${mine.length ? html`<section className=${'rounded-2xl p-5 space-y-3 ' + (s6 ? (late ? 'bg-badsoft text-bad' : 'bg-ambersoft text-amber') : 'bg-soft')}>
           <h2 className="text-lg font-bold flex items-center gap-2"><${Icon} n="Bell" s=${20}/>Học phí Khóa ${course + 1}</h2>
           ${s6 ? html`<div className="space-y-3"><p className="text-[17px]">Lớp đã học đến buổi 6 (ngày ${fmtD(s6.date)}). <b>Hạn đóng học phí Khóa ${course + 1}: ${fmtD(due)}</b>${late ? ' — đã quá hạn ' + late + ' ngày.' : t === due ? ' (hôm nay).' : ' (còn ' + daysBetween(t, due) + ' ngày).'}</p>
             <p className="text-ink">Kính mong Quý phụ huynh vui lòng hoàn tất học phí đúng hạn để các con được học tập liên tục. Xin chân thành cảm ơn!</p></div>`
-          : html`<p className="text-ink">Thông báo học phí Khóa ${course + 1} sẽ bắt đầu từ <b>buổi 6</b> của khóa này (còn ${WARN - done} buổi nữa). Hạn đóng là <b>${DUE_DAYS} ngày sau buổi 6</b>.</p>`}
+          : html`<p className="text-ink">Thông báo học phí Khóa ${course + 1} sẽ bắt đầu từ <b>buổi 6</b> của khóa này (còn ${WARN - done} buổi nữa). Hạn đóng là <b>${DUE_DAYS} ngày sau buổi 6</b>${s6plan ? html`<span>, dự kiến <b>${fmtD(addDays(s6plan.date, DUE_DAYS))}</b> (nếu lớp học đúng lịch)</span>` : ''}.</p>`}
           ${fee || pub.bank || qrOk ? html`<div className="rounded-xl bg-card text-ink p-4 space-y-1 text-[15px]">
             ${qrOk ? html`<div className="pb-2 text-center"><img src=${pub.qr} alt="Mã QR chuyển khoản" className="mx-auto w-full max-w-[260px] rounded-lg border border-line bg-white"/><p className="mt-1 text-[13px] text-muted">Quét mã bằng ứng dụng ngân hàng · nhấn giữ ảnh để lưu</p></div>` : null}
             ${fee ? html`<p>Học phí mỗi khóa (8 buổi): <b>${money(fee)}</b></p>` : null}
             ${pub.bank ? html`<div><p>Chuyển khoản: <b>${pub.bank}</b></p><p>Nội dung: <b>Họ tên con – Lớp ${cur} – K${course + 1}</b></p></div>` : null}
           </div>` : null}
+        </section>` : null}
+        ${sched && sched.rows.length ? html`<section className=${CARD + ' p-5'}>
+          <h3 className="font-semibold flex items-center gap-2"><${Icon} n="CalendarDays" s=${18}/>Lịch học Lớp ${cur}${sched.from ? html`<span className="text-sm font-normal text-muted">· từ ngày ${fmtD(sched.from)}</span>` : null}</h3>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-2">${sortRows(sched.rows).map((r, i) => html`<li key=${i} className="flex items-center justify-between gap-3 rounded-xl bg-soft px-4 py-3"><span className="font-semibold">${dayName(r.day)}</span><span className="nowrap tabular-nums">${r.start || '?'} – ${r.end || '?'}</span></li>`)}</ul>
+          <p className="mt-2 text-[13px] text-muted">Ngày "dự kiến" tính theo lịch này; buổi nào lớp nghỉ thì lịch tự lùi sang buổi sau.</p>
         </section>` : null}
         ${past.length ? html`<section className=${CARD}>
           <h3 className="px-5 py-3 border-b border-line font-semibold">Các khóa đã học</h3>
